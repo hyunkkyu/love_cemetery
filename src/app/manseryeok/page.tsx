@@ -289,7 +289,28 @@ export default function ManseryeokPage() {
       if (res.status === 401) { setAnalysis("⚠️ 로그인이 필요한 기능입니다. 로그인 후 다시 시도해주세요."); return }
       if (!res.ok) { setAnalysis("분석 서버 오류. 다시 시도해주세요."); return }
       const data = await res.json()
-      setAnalysis(data.interpretation || "분석 결과를 가져올 수 없습니다.")
+      const text = data.interpretation || "분석 결과를 가져올 수 없습니다."
+      setAnalysis(text)
+
+      // 분석 결과 자동 저장 (로그인 유저, 에러 아닌 경우)
+      if (userId && !text.startsWith("⚠️")) {
+        try {
+          const saveRes = await fetch("/api/data", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "msChat.save",
+              chatId: chatId || undefined,
+              birthDate, name,
+              analysis: text,
+              messages: [],
+            }),
+          })
+          const saveData = await saveRes.json()
+          if (saveData.data?.id && !chatId) setChatId(saveData.data.id)
+          loadSavedChats()
+        } catch { /* ignore */ }
+      }
     } catch {
       setAnalysis("분석을 가져오는 데 실패했습니다.")
     } finally {
