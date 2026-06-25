@@ -72,6 +72,20 @@ export function PillarDisplay({ result }: { result: ManseryeokResult }) {
         )}
       </div>
 
+      {/* 근거 칩 (십성·신강약 등 핵심 키워드) */}
+      {result.keyTags && result.keyTags.length > 0 && (
+        <div className="flex flex-wrap gap-2 justify-center">
+          {result.keyTags.map((tag) => (
+            <span
+              key={tag}
+              className="px-2.5 py-1 rounded-full text-xs bg-cemetery-surface border border-cemetery-border text-cemetery-ghost"
+            >
+              {tag}
+            </span>
+          ))}
+        </div>
+      )}
+
       {/* 주요 특성 */}
       <div className="bg-cemetery-surface rounded-lg p-4">
         <p className="text-sm text-cemetery-ghost whitespace-pre-wrap">

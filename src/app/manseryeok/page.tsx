@@ -327,27 +327,8 @@ export default function ManseryeokPage() {
     setChatLoading(true)
 
     try {
-      // 첫 1회 무료, 이후 50코인
+      // 첫 1회 무료. 코인 차감/환불은 서버(/api/manseryeok)에서 원자적으로 처리한다.
       const isFirstChat = chatMessages.length === 0
-      if (!isFirstChat) {
-        const spendRes = await fetch("/api/data", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "user.spendCoins", amount: 50 }),
-        })
-        const spendData = await spendRes.json()
-        if (spendData.error) {
-          setChatMessages((prev) => [...prev, { role: "ai", text: "⚠️ 코인이 부족합니다. (1회 50코인, 첫 질문은 무료!)" }])
-          setChatLoading(false)
-          return
-        }
-        setChatCoins(spendData.data?.coins ?? null)
-      }
-
-      // 이전 대화 맥락
-      const historyText = chatMessages.slice(-6).map((m) =>
-        m.role === "user" ? "사용자: " + m.text : "분석가: " + m.text
-      ).join("\n")
 
       const res = await fetch("/api/manseryeok", {
         method: "POST",
@@ -355,11 +336,23 @@ export default function ManseryeokPage() {
         body: JSON.stringify({
           manseryeok: result, birthDate, gender,
           name: name || undefined,
-          question: `[이전 분석 결과 요약]\n${analysis.slice(0, 500)}\n\n${historyText ? "[이전 대화]\n" + historyText + "\n\n" : ""}[추가 질문]\n${userMsg}\n\n위 맥락을 이어서 답변해주세요. 600자 이내로 핵심만.`,
+          // 멀티턴 연장질문: 이전 분석 전문 + 대화 내역을 그대로 넘겨 맥락 유지
+          followupQuestion: userMsg,
+          isFirstChat,
+          prevAnalysis: analysis,
+          chatHistory: chatMessages.slice(-8),
         }),
       })
       const data = await res.json()
-      const newMsgs: ChatMsg[] = [...chatMessages, { role: "user", text: userMsg }, { role: "ai", text: data.interpretation || "답변을 가져올 수 없습니다." }]
+      if (typeof data.coins === "number") setChatCoins(data.coins)
+      const answer: string = data.interpretation || ""
+
+      // 코인 부족 또는 서버 오류: 메시지만 표시 (서버에서 차감 안 했거나 환불 완료)
+      if (!res.ok || !answer || answer.startsWith("⚠️")) {
+        setChatMessages((prev) => [...prev, { role: "ai", text: answer || "⚠️ 답변을 가져올 수 없습니다." }])
+        return
+      }
+      const newMsgs: ChatMsg[] = [...chatMessages, { role: "user", text: userMsg }, { role: "ai", text: answer }]
       setChatMessages(newMsgs)
       // 자동 저장
       saveChatToDb(newMsgs)
@@ -375,7 +368,7 @@ export default function ManseryeokPage() {
       <div className="text-center space-y-2">
         <h1 className="font-gothic text-3xl font-bold text-cemetery-heading">🔮 종합 운명 분석</h1>
         <p className="text-sm text-cemetery-ghost">
-          사주명리 · 자미두수 · 수비학 · 점성학 · 구성기학 · 수리성명학
+          사주명리(십성·신강약) · 수비학 · 점성학 · 구성기학 · 수리성명학
         </p>
       </div>
 

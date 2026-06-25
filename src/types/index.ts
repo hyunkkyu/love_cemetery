@@ -13,6 +13,14 @@ export interface Pillar {
   branch: EarthlyBranch
   element: FiveElement
   yinYang: '양' | '음'
+  /** 천간 십성 (일주는 '일주') */
+  tenGodStem?: string
+  /** 지지 본기 십성 */
+  tenGodBranch?: string
+  /** 지장간 (한글 천간) */
+  hiddenStems?: HeavenlyStem[]
+  /** 일간 기준 12운성 */
+  diShi?: string
 }
 
 /** 사주팔자 (Four Pillars) */
@@ -23,12 +31,29 @@ export interface FourPillars {
   hour: Pillar
 }
 
+/** 신강/신약 판별 */
+export interface StrengthResult {
+  level: '신강' | '중화' | '신약'
+  supportRatio: number
+  reason: string
+}
+
 /** 만세력 분석 결과 */
 export interface ManseryeokResult {
   fourPillars: FourPillars
   dominantElement: FiveElement
   elementBalance: Record<FiveElement, number>
   summary: string
+  /** 십성 분포 (지장간 본기 포함) */
+  tenGodCount?: Record<string, number>
+  /** 지장간 포함 가중 오행 분포 */
+  elementWeighted?: Record<FiveElement, number>
+  /** 신강/신약 */
+  strength?: StrengthResult
+  /** 용신 방향 (참고용 오행) */
+  yongsin?: FiveElement[]
+  /** UI 근거 칩용 핵심 키워드 */
+  keyTags?: string[]
 }
 
 /** 카카오톡 메시지 */

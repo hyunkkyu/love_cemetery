@@ -1,3 +1,4 @@
+import { Solar } from "lunar-javascript"
 import type {
   HeavenlyStem,
   EarthlyBranch,
@@ -5,10 +6,8 @@ import type {
   Pillar,
   FourPillars,
   ManseryeokResult,
+  StrengthResult,
 } from "@/types"
-
-const STEMS: HeavenlyStem[] = ["갑", "을", "병", "정", "무", "기", "경", "신", "임", "계"]
-const BRANCHES: EarthlyBranch[] = ["자", "축", "인", "묘", "진", "사", "오", "미", "신", "유", "술", "해"]
 
 const STEM_ELEMENTS: Record<HeavenlyStem, FiveElement> = {
   갑: "목", 을: "목", 병: "화", 정: "화", 무: "토",
@@ -29,172 +28,224 @@ const ELEMENT_NAMES: Record<FiveElement, string> = {
   목: "나무 (木)", 화: "불 (火)", 토: "흙 (土)", 금: "쇠 (金)", 수: "물 (水)",
 }
 
-const ELEMENT_TRAITS: Record<FiveElement, string> = {
-  목: "성장, 인자함, 창의성",
-  화: "열정, 예의, 활력",
-  토: "안정, 신뢰, 중재",
-  금: "결단, 의리, 강인함",
-  수: "지혜, 유연함, 소통",
+// 한자 → 한글 매핑 (lunar-javascript는 한자를 반환)
+const CN_STEM: Record<string, HeavenlyStem> = {
+  甲: "갑", 乙: "을", 丙: "병", 丁: "정", 戊: "무",
+  己: "기", 庚: "경", 辛: "신", 壬: "임", 癸: "계",
+}
+const CN_BRANCH: Record<string, EarthlyBranch> = {
+  子: "자", 丑: "축", 寅: "인", 卯: "묘", 辰: "진", 巳: "사",
+  午: "오", 未: "미", 申: "신", 酉: "유", 戌: "술", 亥: "해",
+}
+const CN_SHISHEN: Record<string, string> = {
+  比肩: "비견", 劫財: "겁재", 劫财: "겁재", 食神: "식신", 傷官: "상관", 伤官: "상관",
+  偏財: "편재", 偏财: "편재", 正財: "정재", 正财: "정재", 七殺: "편관", 七杀: "편관",
+  偏官: "편관", 正官: "정관", 偏印: "편인", 正印: "정인", 日主: "일주", 日元: "일주",
+}
+const CN_DISHI: Record<string, string> = {
+  長生: "장생", 长生: "장생", 沐浴: "목욕", 冠帶: "관대", 冠带: "관대",
+  臨官: "건록", 临官: "건록", 帝旺: "제왕", 衰: "쇠", 病: "병",
+  死: "사", 墓: "묘", 絕: "절", 绝: "절", 胎: "태", 養: "양", 养: "양",
 }
 
-/** 절기 기반 월주 계산을 위한 절기 데이터 (간략화) */
-const SOLAR_TERMS_MONTH = [
-  { month: 1, startDay: 6 },   // 소한
-  { month: 2, startDay: 4 },   // 입춘
-  { month: 3, startDay: 6 },   // 경칩
-  { month: 4, startDay: 5 },   // 청명
-  { month: 5, startDay: 6 },   // 입하
-  { month: 6, startDay: 6 },   // 망종
-  { month: 7, startDay: 7 },   // 소서
-  { month: 8, startDay: 8 },   // 입추
-  { month: 9, startDay: 8 },   // 백로
-  { month: 10, startDay: 9 },  // 한로
-  { month: 11, startDay: 8 },  // 입동
-  { month: 12, startDay: 7 },  // 대설
-]
+const toStem = (cn: string): HeavenlyStem => CN_STEM[cn] || "갑"
+const toBranch = (cn: string): EarthlyBranch => CN_BRANCH[cn] || "자"
+const toShiShen = (cn: string): string => CN_SHISHEN[cn] || cn
+const toDiShi = (cn: string): string => CN_DISHI[cn] || cn
 
-function makePillar(stemIdx: number, branchIdx: number): Pillar {
-  const stem = STEMS[stemIdx % 10]
-  const branch = BRANCHES[branchIdx % 12]
+/** 일간을 돕는(인성) 오행: 일간을 생하는 오행 */
+const GENERATED_BY: Record<FiveElement, FiveElement> = {
+  목: "수", 화: "목", 토: "화", 금: "토", 수: "금",
+}
+/** 일간이 생하는(식상) 오행 */
+const GENERATES: Record<FiveElement, FiveElement> = {
+  목: "화", 화: "토", 토: "금", 금: "수", 수: "목",
+}
+
+function makePillar(
+  ganCn: string,
+  zhiCn: string,
+  tenGodStem: string,
+  tenGodBranch: string,
+  hideGanCn: string[],
+  diShiCn: string
+): Pillar {
+  const stem = toStem(ganCn)
+  const branch = toBranch(zhiCn)
   return {
     stem,
     branch,
     element: STEM_ELEMENTS[stem],
     yinYang: STEM_YINYANG[stem],
+    tenGodStem: toShiShen(tenGodStem),
+    tenGodBranch: toShiShen(tenGodBranch),
+    hiddenStems: hideGanCn.map(toStem),
+    diShi: toDiShi(diShiCn),
   }
 }
 
-/** 연주 계산 */
-function getYearPillar(year: number, month: number, day: number): Pillar {
-  // 입춘(2월 4일경) 이전이면 전년도
-  const adjustedYear = (month < 2 || (month === 2 && day < 4)) ? year - 1 : year
-  const stemIdx = (adjustedYear - 4) % 10
-  const branchIdx = (adjustedYear - 4) % 12
-  return makePillar(stemIdx, branchIdx)
+/** 신강/신약 판별 (지장간 가중 + 월령 반영) */
+function calculateStrength(
+  pillars: FourPillars,
+  weighted: Record<FiveElement, number>
+): StrengthResult {
+  const dayEl = STEM_ELEMENTS[pillars.day.stem]
+  const support = weighted[dayEl] + weighted[GENERATED_BY[dayEl]] // 비겁 + 인성
+  const total = (Object.values(weighted) as number[]).reduce((a, b) => a + b, 0)
+  const supportRatio = total > 0 ? support / total : 0
+
+  // 득령: 월지 본기가 비겁/인성이면 일간이 힘을 얻음
+  const monthEl = BRANCH_ELEMENTS[pillars.month.branch]
+  const deukRyeong = monthEl === dayEl || monthEl === GENERATED_BY[dayEl]
+
+  // 임계값은 명리 정설이 아닌 휴리스틱: 일간을 돕는 기운(비겁+인성)이 전체의 절반을 넘으면 신강,
+  // 월령을 얻었으면(득령) 기준을 낮춰(0.42) 신강으로, 둘 다 약하면(<0.38, 득령 못함) 신약으로 본다.
+  let level: StrengthResult["level"]
+  if (supportRatio >= 0.5 || (deukRyeong && supportRatio >= 0.42)) level = "신강"
+  else if (supportRatio <= 0.38 && !deukRyeong) level = "신약"
+  else level = "중화"
+
+  const reason = `${deukRyeong ? "월령을 얻음" : "월령을 얻지 못함"}, 일간을 돕는 기운 비율 ${(supportRatio * 100).toFixed(0)}%`
+  return { level, supportRatio, reason }
 }
 
-/** 월주 계산 */
-function getMonthPillar(year: number, month: number, day: number): Pillar {
-  // 절기 기반 월 보정 (양력 month → 해당 절기 구간의 양력 월)
-  let lunarMonth = month
-  const term = SOLAR_TERMS_MONTH.find((t) => t.month === month)
-  if (term && day < term.startDay) {
-    lunarMonth = month === 1 ? 12 : month - 1
-  }
-
-  // 입춘 기준 연도 보정 (월주 천간은 연간에 의해 결정)
-  const adjustedYear = (month < 2 || (month === 2 && day < 4)) ? year - 1 : year
-  const yearStemIdx = (adjustedYear - 4) % 10
-  // 갑/기→병(2), 을/경→무(4), 병/신→경(6), 정/임→임(8), 무/계→갑(0)
-  const monthStemBase = ((yearStemIdx % 5) * 2 + 2) % 10
-  // 양력 2월=인월(offset 0), 3월=묘월(offset 1), ..., 1월=축월(offset 11)
-  const monthStemIdx = (monthStemBase + ((lunarMonth + 10) % 12)) % 10
-
-  // 월주 지지: 양력 2월=인(idx 2), 3월=묘(idx 3), ..., 1월=축(idx 1)
-  const monthBranchIdx = lunarMonth % 12
-  return makePillar(monthStemIdx, monthBranchIdx)
-}
-
-/** 일주 계산 (간략 공식) */
-function getDayPillar(year: number, month: number, day: number): Pillar {
-  // 율리우스 적일 기반 일진 계산
-  const a = Math.floor((14 - month) / 12)
-  const y = year + 4800 - a
-  const m = month + 12 * a - 3
-  const jdn = day + Math.floor((153 * m + 2) / 5) + 365 * y +
-    Math.floor(y / 4) - Math.floor(y / 100) + Math.floor(y / 400) - 32045
-
-  const stemIdx = (jdn - 1) % 10
-  const branchIdx = (jdn + 1) % 12
-  return makePillar(stemIdx, branchIdx)
-}
-
-/** 시주 계산 */
-function getHourPillar(dayStemIdx: number, hour: number): Pillar {
-  // 시간을 시지로 변환 (23-01: 자, 01-03: 축, ...)
-  const branchIdx = Math.floor(((hour + 1) % 24) / 2)
-
-  // 시간 천간은 일간에 의해 결정
-  const hourStemBase = (dayStemIdx % 5) * 2
-  const hourStemIdx = (hourStemBase + branchIdx) % 10
-
-  return makePillar(hourStemIdx, branchIdx)
-}
-
-/** 오행 비율 계산 */
-function calculateElementBalance(pillars: FourPillars): Record<FiveElement, number> {
-  const counts: Record<FiveElement, number> = { 목: 0, 화: 0, 토: 0, 금: 0, 수: 0 }
-  const allPillars = [pillars.year, pillars.month, pillars.day, pillars.hour]
-
-  for (const p of allPillars) {
-    counts[STEM_ELEMENTS[p.stem]] += 1
-    counts[BRANCH_ELEMENTS[p.branch]] += 1
-  }
-
-  return counts
-}
-
-/** 만세력 계산 메인 함수 */
+/** 만세력 계산 메인 함수 (lunar-javascript 기반) */
 export function calculateManseryeok(
   year: number,
   month: number,
   day: number,
   hour: number = 12
 ): ManseryeokResult {
-  const yearPillar = getYearPillar(year, month, day)
-  const monthPillar = getMonthPillar(year, month, day)
-  const dayPillar = getDayPillar(year, month, day)
-
-  const dayStemIdx = STEMS.indexOf(dayPillar.stem)
-  const hourPillar = getHourPillar(dayStemIdx, hour)
+  const ec = Solar.fromYmdHms(year, month, day, hour, 0, 0).getLunar().getEightChar()
 
   const fourPillars: FourPillars = {
-    year: yearPillar,
-    month: monthPillar,
-    day: dayPillar,
-    hour: hourPillar,
+    year: makePillar(ec.getYearGan(), ec.getYearZhi(), ec.getYearShiShenGan(), ec.getYearShiShenZhi()[0], ec.getYearHideGan(), ec.getYearDiShi()),
+    month: makePillar(ec.getMonthGan(), ec.getMonthZhi(), ec.getMonthShiShenGan(), ec.getMonthShiShenZhi()[0], ec.getMonthHideGan(), ec.getMonthDiShi()),
+    day: makePillar(ec.getDayGan(), ec.getDayZhi(), ec.getDayShiShenGan(), ec.getDayShiShenZhi()[0], ec.getDayHideGan(), ec.getDayDiShi()),
+    hour: makePillar(ec.getTimeGan(), ec.getTimeZhi(), ec.getTimeShiShenGan(), ec.getTimeShiShenZhi()[0], ec.getTimeHideGan(), ec.getTimeDiShi()),
   }
 
-  const elementBalance = calculateElementBalance(fourPillars)
+  const allPillars = [fourPillars.year, fourPillars.month, fourPillars.day, fourPillars.hour]
+
+  // 보이는 8글자 기준 오행 분포 (UI 바 용도, 합 = 8)
+  const elementBalance: Record<FiveElement, number> = { 목: 0, 화: 0, 토: 0, 금: 0, 수: 0 }
+  for (const p of allPillars) {
+    elementBalance[STEM_ELEMENTS[p.stem]] += 1
+    elementBalance[BRANCH_ELEMENTS[p.branch]] += 1
+  }
+
+  // 지장간 포함 가중 오행 분포 (신강/신약·용신 분석용)
+  const elementWeighted: Record<FiveElement, number> = { 목: 0, 화: 0, 토: 0, 금: 0, 수: 0 }
+  const HIDDEN_WEIGHT = [1, 0.5, 0.3] // 본기·중기·여기
+  for (const p of allPillars) {
+    elementWeighted[STEM_ELEMENTS[p.stem]] += 1
+    ;(p.hiddenStems || []).forEach((h, i) => {
+      elementWeighted[STEM_ELEMENTS[h]] += HIDDEN_WEIGHT[i] ?? 0.3
+    })
+  }
+
+  // 십성 분포 (천간 3개[일간 제외] + 지지 본기 4개)
+  const tenGodCount: Record<string, number> = {}
+  for (const p of allPillars) {
+    if (p.tenGodStem && p.tenGodStem !== "일주") tenGodCount[p.tenGodStem] = (tenGodCount[p.tenGodStem] || 0) + 1
+    if (p.tenGodBranch) tenGodCount[p.tenGodBranch] = (tenGodCount[p.tenGodBranch] || 0) + 1
+  }
+
   const dominantElement = (Object.entries(elementBalance) as [FiveElement, number][])
     .sort((a, b) => b[1] - a[1])[0][0]
 
-  const summary = generateSummary(fourPillars, dominantElement, elementBalance)
+  const strength = calculateStrength(fourPillars, elementWeighted)
 
-  return { fourPillars, dominantElement, elementBalance, summary }
+  // 용신 방향: 신강이면 식상·재·관(설기/극), 신약이면 인성·비겁(생조)
+  const dayEl = STEM_ELEMENTS[fourPillars.day.stem]
+  const yongsin: FiveElement[] = strength.level === "신약"
+    ? [GENERATED_BY[dayEl], dayEl]
+    : strength.level === "신강"
+      ? [GENERATES[dayEl], GENERATES[GENERATES[dayEl]]] // 식상, 재성
+      : [GENERATES[dayEl], GENERATED_BY[dayEl]] // 중화: 흐름·균형
+
+  const keyTags = buildKeyTags(fourPillars, tenGodCount, strength, elementBalance)
+  const summary = generateSummary(fourPillars, dominantElement, elementBalance, tenGodCount, strength, yongsin, elementWeighted)
+
+  return { fourPillars, dominantElement, elementBalance, elementWeighted, tenGodCount, strength, yongsin, keyTags, summary }
+}
+
+function buildKeyTags(
+  pillars: FourPillars,
+  tenGodCount: Record<string, number>,
+  strength: StrengthResult,
+  balance: Record<FiveElement, number>
+): string[] {
+  const tags: string[] = [strength.level]
+  // 가장 강한 십성
+  const topGod = Object.entries(tenGodCount).sort((a, b) => b[1] - a[1])[0]
+  if (topGod && topGod[1] >= 2) tags.push(`${topGod[0]} 강함`)
+  // 일지 십성 (배우자궁)
+  if (pillars.day.tenGodBranch) tags.push(`일지 ${pillars.day.tenGodBranch}`)
+  // 일주 12운성
+  if (pillars.day.diShi) tags.push(`일주 ${pillars.day.diShi}`)
+  // 부족 오행
+  const missing = (Object.entries(balance) as [FiveElement, number][]).filter(([, v]) => v === 0).map(([k]) => k)
+  if (missing.length > 0) tags.push(`${missing.join("·")} 없음`)
+  return tags
 }
 
 function generateSummary(
   pillars: FourPillars,
   dominant: FiveElement,
-  balance: Record<FiveElement, number>
+  balance: Record<FiveElement, number>,
+  tenGodCount: Record<string, number>,
+  strength: StrengthResult,
+  yongsin: FiveElement[],
+  weighted: Record<FiveElement, number>
 ): string {
   const dayMaster = pillars.day.stem
   const dayElement = STEM_ELEMENTS[dayMaster]
+  const fmtPillar = (label: string, p: Pillar) =>
+    `  ${label}: ${p.stem}${p.branch} · 천간 ${p.tenGodStem} · 지지 ${p.tenGodBranch} · 운성 ${p.diShi}`
+  const tenGodStr = Object.entries(tenGodCount)
+    .sort((a, b) => b[1] - a[1])
+    .map(([k, v]) => `${k}${v}`)
+    .join(" ")
+  const hiddenStr = [
+    `연(${(pillars.year.hiddenStems || []).join("")})`,
+    `월(${(pillars.month.hiddenStems || []).join("")})`,
+    `일(${(pillars.day.hiddenStems || []).join("")})`,
+    `시(${(pillars.hour.hiddenStems || []).join("")})`,
+  ].join(" ")
 
   const lines = [
-    `일간(日干): ${dayMaster} (${ELEMENT_NAMES[dayElement]})`,
-    `주요 성향: ${ELEMENT_TRAITS[dayElement]}`,
+    `일간(日干): ${dayMaster} (${ELEMENT_NAMES[dayElement]}, ${pillars.day.yinYang})`,
+    `신강/신약: ${strength.level} (${strength.reason})`,
+    `일주 12운성: ${pillars.day.diShi}`,
     ``,
-    `사주 구성:`,
-    `  연주(年柱): ${pillars.year.stem}${pillars.year.branch}`,
-    `  월주(月柱): ${pillars.month.stem}${pillars.month.branch}`,
-    `  일주(日柱): ${pillars.day.stem}${pillars.day.branch}`,
-    `  시주(時柱): ${pillars.hour.stem}${pillars.hour.branch}`,
+    `사주 원국 (십성·운성):`,
+    fmtPillar("연주", pillars.year),
+    fmtPillar("월주", pillars.month),
+    fmtPillar("일주", pillars.day),
+    fmtPillar("시주", pillars.hour),
     ``,
-    `오행 분포: 목(${balance.목}) 화(${balance.화}) 토(${balance.토}) 금(${balance.금}) 수(${balance.수})`,
-    `지배 오행: ${ELEMENT_NAMES[dominant]} - ${ELEMENT_TRAITS[dominant]}`,
+    `십성 분포: ${tenGodStr}`,
+    `지장간: ${hiddenStr}`,
+    `오행 분포(천간+지지): 목${balance.목} 화${balance.화} 토${balance.토} 금${balance.금} 수${balance.수}`,
+    `지장간 포함 가중 오행: 목${weighted.목.toFixed(1)} 화${weighted.화.toFixed(1)} 토${weighted.토.toFixed(1)} 금${weighted.금.toFixed(1)} 수${weighted.수.toFixed(1)}`,
+    `지배 오행: ${ELEMENT_NAMES[dominant]}`,
+    `용신 방향(참고): ${yongsin.map((e) => ELEMENT_NAMES[e]).join(", ")}`,
   ]
 
-  // 부족한 오행 체크
   const missing = (Object.entries(balance) as [FiveElement, number][])
     .filter(([, v]) => v === 0)
     .map(([k]) => ELEMENT_NAMES[k])
-  if (missing.length > 0) {
-    lines.push(`부족한 오행: ${missing.join(", ")}`)
-  }
+  if (missing.length > 0) lines.push(`부족한 오행: ${missing.join(", ")}`)
 
   return lines.join("\n")
+}
+
+/** 현재 세운(올해 간지) - 입춘 기준 */
+export function currentSaeun(date: Date = new Date()): string {
+  const ec = Solar.fromYmdHms(date.getFullYear(), date.getMonth() + 1, date.getDate(), 12, 0, 0)
+    .getLunar().getEightChar()
+  return `${toStem(ec.getYearGan())}${toBranch(ec.getYearZhi())}`
 }
 
 // ===== 궁합 분석 시스템 =====

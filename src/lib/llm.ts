@@ -79,13 +79,27 @@ ${dateNotice}
 - 이모지 적절히 사용`
 }
 
-export async function callLLM(prompt: string, tier: ModelTier = "heavy", role: PromptRole = "default"): Promise<string> {
+export type ChatMessage = { role: "system" | "user" | "assistant"; content: string }
+
+/**
+ * @param input 단일 프롬프트 문자열 또는 멀티턴 메시지 배열(연장질문용).
+ *   배열에 system 메시지가 없으면 role 기반 시스템 프롬프트를 앞에 붙입니다.
+ */
+export async function callLLM(input: string | ChatMessage[], tier: ModelTier = "heavy", role: PromptRole = "default"): Promise<string> {
   if (!OPENAI_API_KEY) {
     throw new Error("OPENAI_API_KEY가 설정되지 않았습니다.")
   }
 
   const model = MODEL_MAP[tier]
   const maxTokens = TOKEN_MAP[tier]
+  const systemContent = tier === "light" ? "카톡 대화를 재현하세요. 짧게 1~3줄로 답하세요." : getSystemPrompt(role)
+
+  let messages: ChatMessage[]
+  if (typeof input === "string") {
+    messages = [{ role: "system", content: systemContent }, { role: "user", content: input }]
+  } else {
+    messages = input[0]?.role === "system" ? input : [{ role: "system", content: systemContent }, ...input]
+  }
 
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 55000)
@@ -99,10 +113,7 @@ export async function callLLM(prompt: string, tier: ModelTier = "heavy", role: P
       },
       body: JSON.stringify({
         model,
-        messages: [
-          { role: "system", content: tier === "light" ? "카톡 대화를 재현하세요. 짧게 1~3줄로 답하세요." : getSystemPrompt(role) },
-          { role: "user", content: prompt },
-        ],
+        messages,
         temperature: tier === "light" ? 0.9 : 0.8,
         max_tokens: maxTokens,
       }),
