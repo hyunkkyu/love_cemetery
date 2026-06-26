@@ -9,7 +9,12 @@ import {
   getZodiacSign,
   calculateKua,
   calculateNameNumerology,
+  KNOWLEDGE_DOCS,
+  searchKnowledge,
+  getKnowledgeDoc,
 } from "@/core"
+
+const KNOWLEDGE_URI_PREFIX = "saju-knowledge://"
 
 export const maxDuration = 30
 
@@ -102,6 +107,25 @@ const TOOLS = [
         name: { type: "string", description: "한글 이름 (선택, 수리성명학용)" },
       },
       required: ["birthDate"],
+    },
+  },
+  {
+    name: "search_saju_knowledge",
+    description:
+      "명리/운명학 해석 지식 코퍼스에서 관련 문서를 검색(retrieval)한다. compute_saju 결과의 십성·신강약·용신 등을 해석할 근거 문서를 찾을 때 사용. " +
+      "결과의 id로 saju-knowledge:// 리소스를 읽어 전문을 가져올 수 있다.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "검색어 (예: '상관 강한 사주 연애', '신약 조언', '오행 궁합')" },
+        category: {
+          type: "string",
+          enum: ["십성", "신강신약", "용신", "궁합", "수비학", "점성학", "구성기학"],
+          description: "특정 분야로 한정(선택)",
+        },
+        limit: { type: "number", description: "최대 결과 수 (기본 5)" },
+      },
+      required: ["query"],
     },
   },
 ]
@@ -200,6 +224,21 @@ function runTool(name: string, args: Record<string, unknown>): unknown {
         nameNumerology: name ? calculateNameNumerology(name) : null,
       }
     }
+    case "search_saju_knowledge": {
+      const query = String(args.query || "")
+      const category = args.category ? String(args.category) : undefined
+      const limit = typeof args.limit === "number" ? args.limit : undefined
+      const results = searchKnowledge(query, { category, limit })
+      return {
+        query,
+        count: results.length,
+        results,
+        hint:
+          results.length > 0
+            ? `전문을 읽으려면 resources/read 로 ${KNOWLEDGE_URI_PREFIX}{id} 를 요청하세요.`
+            : "일치하는 문서가 없습니다. 검색어를 바꾸거나 category를 지정해 보세요.",
+      }
+    }
     default:
       throw new Error(`Unknown tool: ${name}`)
   }
@@ -260,10 +299,11 @@ function handleRpc(req: RpcReq): object | null {
     case "initialize":
       return ok(id, {
         protocolVersion: PROTOCOL_VERSION,
-        capabilities: { tools: {}, prompts: {} },
+        capabilities: { tools: {}, prompts: {}, resources: {} },
         serverInfo: SERVER_INFO,
         instructions:
-          "사주/운명 분석 결정론적 엔진. 간지·궁합·카톡 지표를 추측하지 말고 도구로 계산하세요. 해석은 interpret_saju 프롬프트 규칙을 따르세요.",
+          "사주/운명 분석 하이브리드 엔진. 간지·궁합·카톡 지표는 추측 말고 도구(tool)로 계산하고, " +
+          "해석 근거는 search_saju_knowledge 로 검색해 saju-knowledge:// 리소스를 읽어 인용하세요. 해석 규칙은 interpret_saju 프롬프트를 따르세요.",
       })
 
     case "ping":
@@ -306,7 +346,34 @@ function handleRpc(req: RpcReq): object | null {
     }
 
     case "resources/list":
-      return ok(id, { resources: [] }) // 개인 프로필/이력은 인증 연동 후 노출 예정
+      // 명리/운명학 해석 지식 코퍼스 (개인 프로필/이력은 인증 연동 후 별도 노출 예정)
+      return ok(id, {
+        resources: KNOWLEDGE_DOCS.map((d) => ({
+          uri: `${KNOWLEDGE_URI_PREFIX}${d.id}`,
+          name: d.title,
+          description: `[${d.category}] ${d.tags.slice(0, 6).join(", ")}`,
+          mimeType: "text/markdown",
+        })),
+      })
+
+    case "resources/read": {
+      const uri = String(params.uri || "")
+      if (!uri.startsWith(KNOWLEDGE_URI_PREFIX)) {
+        return err(id, -32602, `Unknown resource URI: ${uri}`)
+      }
+      const docId = uri.slice(KNOWLEDGE_URI_PREFIX.length)
+      const doc = getKnowledgeDoc(docId)
+      if (!doc) return err(id, -32602, `Resource not found: ${uri}`)
+      return ok(id, {
+        contents: [
+          {
+            uri,
+            mimeType: "text/markdown",
+            text: `# ${doc.title}\n\n분야: ${doc.category}\n태그: ${doc.tags.join(", ")}\n\n${doc.content}`,
+          },
+        ],
+      })
+    }
 
     default:
       return err(id, -32601, `Method not found: ${method}`)
@@ -341,6 +408,8 @@ export async function GET() {
     transport: "http",
     tools: TOOLS.map((t) => t.name),
     prompts: PROMPTS.map((p) => p.name),
-    usage: "POST JSON-RPC 2.0 (initialize, tools/list, tools/call, prompts/list, prompts/get)",
+    resources: KNOWLEDGE_DOCS.map((d) => `${KNOWLEDGE_URI_PREFIX}${d.id}`),
+    usage:
+      "POST JSON-RPC 2.0 (initialize, tools/list, tools/call, prompts/list, prompts/get, resources/list, resources/read)",
   })
 }

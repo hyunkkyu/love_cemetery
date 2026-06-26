@@ -27,6 +27,17 @@ const TYPE_STYLE: Record<string, { label: string; color: string; bg: string }> =
  */
 const NOTICES: Notice[] = [
   {
+    version: "2.5.3",
+    date: "2026-06-26",
+    title: "MCP 하이브리드 확장 — 해석 지식 검색(RAG)",
+    type: "feature",
+    items: [
+      "📚 명리/운명학 해석 지식 코퍼스 추가 (십성·신강약·용신·궁합·수비학·점성·구성기학)",
+      "🔎 search_saju_knowledge 도구로 해석 근거 문서 검색 + saju-knowledge:// 리소스로 전문 열람",
+      "🧩 계산(tool) + 지식검색(resource) + 해석(prompt) 하이브리드 구조 완성",
+    ],
+  },
+  {
     version: "2.5.2",
     date: "2026-06-26",
     title: "운명분석 카톡 반영 + 포함 여부 표시",

@@ -27,6 +27,14 @@ export {
   calculateKua,
 } from "./numerology"
 
+// 명리/운명학 해석 지식 코퍼스 (RAG 검색 대상)
+export {
+  KNOWLEDGE_DOCS,
+  searchKnowledge,
+  getKnowledgeDoc,
+} from "./knowledge"
+export type { KnowledgeDoc } from "./knowledge"
+
 // 공용 타입 재노출
 export type {
   ManseryeokResult,
