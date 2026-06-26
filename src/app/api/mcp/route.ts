@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
+import crypto from "crypto"
 import {
   calculateManseryeok,
   calculateCompatibility,
@@ -13,8 +14,41 @@ import {
   searchKnowledge,
   getKnowledgeDoc,
 } from "@/core"
+import { connectDB } from "@/lib/db/mongoose"
+import { Grave, UserData } from "@/lib/db/models"
 
 const KNOWLEDGE_URI_PREFIX = "saju-knowledge://"
+const GRAVE_HISTORY_URI = "grave://history"
+
+// ---------- 인증 (Bearer 토큰) ----------
+
+/** Authorization: Bearer <token> 헤더의 토큰을 sha256 해시로 조회해 userId를 반환. 없으면 null(비인증). */
+async function resolveUserId(req: NextRequest): Promise<string | null> {
+  const m = (req.headers.get("authorization") || "").match(/^Bearer\s+(.+)$/i)
+  const token = m?.[1]?.trim()
+  if (!token) return null
+  const hash = crypto.createHash("sha256").update(token).digest("hex")
+  try {
+    await connectDB()
+    const u = await UserData.findOne({ mcpTokenHash: hash }).lean()
+    return (u as { userId?: string } | null)?.userId ?? null
+  } catch {
+    return null
+  }
+}
+
+/** 인증된 사용자의 과거 연애(묘비) 기록을 RAG 근거 텍스트로 직렬화. */
+async function fetchGraveHistory(userId: string): Promise<string> {
+  await connectDB()
+  const graves = await Grave.find({ userId }).lean()
+  if (graves.length === 0) return "등록된 과거 연애(묘비) 기록이 없습니다."
+  const lines = graves.map((g) => {
+    const doc = g as Record<string, unknown>
+    const compat = doc.compatibility as Record<string, unknown> | undefined
+    return `- ${doc.nickname}: 사인=${doc.causeOfDeath || "미상"}, 궁합=${compat?.score ?? "?"}점, 기간=${doc.relationshipStart || "?"}~${doc.relationshipEnd || "?"}, 사연=${String(doc.graveReason || "").slice(0, 100)}`
+  })
+  return `[과거 연애 기록 ${graves.length}건]\n${lines.join("\n")}\n→ 반복되는 사인·궁합 패턴을 연애운/대인관계 분석의 근거로 인용하세요.`
+}
 
 export const maxDuration = 30
 
@@ -292,7 +326,7 @@ function err(id: RpcReq["id"], code: number, message: string) {
   return { jsonrpc: "2.0", id, error: { code, message } }
 }
 
-function handleRpc(req: RpcReq): object | null {
+async function handleRpc(req: RpcReq, ctx: { userId: string | null }): Promise<object | null> {
   const { id, method, params = {} } = req
 
   switch (method) {
@@ -303,7 +337,10 @@ function handleRpc(req: RpcReq): object | null {
         serverInfo: SERVER_INFO,
         instructions:
           "사주/운명 분석 하이브리드 엔진. 간지·궁합·카톡 지표는 추측 말고 도구(tool)로 계산하고, " +
-          "해석 근거는 search_saju_knowledge 로 검색해 saju-knowledge:// 리소스를 읽어 인용하세요. 해석 규칙은 interpret_saju 프롬프트를 따르세요.",
+          "해석 근거는 search_saju_knowledge 로 검색해 saju-knowledge:// 리소스를 읽어 인용하세요. 해석 규칙은 interpret_saju 프롬프트를 따르세요. " +
+          (ctx.userId
+            ? "인증됨: grave://history 리소스로 사용자의 과거 연애 기록을 참고할 수 있습니다."
+            : "비인증: 공개 도구·지식만 사용 가능. 개인 기록은 Authorization: Bearer <토큰> 헤더가 필요합니다."),
       })
 
     case "ping":
@@ -345,19 +382,36 @@ function handleRpc(req: RpcReq): object | null {
       }
     }
 
-    case "resources/list":
-      // 명리/운명학 해석 지식 코퍼스 (개인 프로필/이력은 인증 연동 후 별도 노출 예정)
-      return ok(id, {
-        resources: KNOWLEDGE_DOCS.map((d) => ({
-          uri: `${KNOWLEDGE_URI_PREFIX}${d.id}`,
-          name: d.title,
-          description: `[${d.category}] ${d.tags.slice(0, 6).join(", ")}`,
+    case "resources/list": {
+      // 공개: 명리/운명학 해석 지식 코퍼스
+      const resources = KNOWLEDGE_DOCS.map((d) => ({
+        uri: `${KNOWLEDGE_URI_PREFIX}${d.id}`,
+        name: d.title,
+        description: `[${d.category}] ${d.tags.slice(0, 6).join(", ")}`,
+        mimeType: "text/markdown",
+      }))
+      // 인증된 경우에만 개인 기록 리소스 노출
+      if (ctx.userId) {
+        resources.push({
+          uri: GRAVE_HISTORY_URI,
+          name: "내 과거 연애(묘비) 기록",
+          description: "[개인] 연애 패턴 분석 근거 — 사인·궁합·기간 요약 (토큰 인증 필요)",
           mimeType: "text/markdown",
-        })),
-      })
+        })
+      }
+      return ok(id, { resources })
+    }
 
     case "resources/read": {
       const uri = String(params.uri || "")
+
+      // 개인 리소스: 토큰 인증 필수
+      if (uri === GRAVE_HISTORY_URI) {
+        if (!ctx.userId) return err(id, -32002, "Unauthorized: 이 리소스는 Bearer 토큰 인증이 필요합니다.")
+        const text = await fetchGraveHistory(ctx.userId)
+        return ok(id, { contents: [{ uri, mimeType: "text/markdown", text: `# 내 과거 연애 기록\n\n${text}` }] })
+      }
+
       if (!uri.startsWith(KNOWLEDGE_URI_PREFIX)) {
         return err(id, -32602, `Unknown resource URI: ${uri}`)
       }
@@ -381,6 +435,13 @@ function handleRpc(req: RpcReq): object | null {
 }
 
 export async function POST(request: NextRequest) {
+  // IP 기반 레이트 리미트 (남용 방지, MCP 핸드셰이크엔 넉넉히)
+  const { checkRateLimit } = await import("@/lib/rate-limit")
+  const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown"
+  if (!checkRateLimit(`mcp-${ip}`, 120, 60000)) {
+    return NextResponse.json(err(null, -32029, "Rate limit exceeded. 잠시 후 다시 시도하세요."), { status: 429 })
+  }
+
   let body: RpcReq | RpcReq[]
   try {
     body = await request.json()
@@ -388,13 +449,17 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(err(null, -32700, "Parse error"), { status: 400 })
   }
 
+  // Bearer 토큰 → userId 1회 해석 후 컨텍스트로 전달 (비인증이면 null)
+  const ctx = { userId: await resolveUserId(request) }
+
   // 배치 요청 지원
   if (Array.isArray(body)) {
-    const responses = body.map(handleRpc).filter((r): r is object => r !== null)
+    const settled = await Promise.all(body.map((r) => handleRpc(r, ctx)))
+    const responses = settled.filter((r): r is object => r !== null)
     return responses.length > 0 ? NextResponse.json(responses) : new NextResponse(null, { status: 202 })
   }
 
-  const res = handleRpc(body)
+  const res = await handleRpc(body, ctx)
   if (res === null) return new NextResponse(null, { status: 202 }) // 알림
   return NextResponse.json(res)
 }
@@ -409,6 +474,7 @@ export async function GET() {
     tools: TOOLS.map((t) => t.name),
     prompts: PROMPTS.map((p) => p.name),
     resources: KNOWLEDGE_DOCS.map((d) => `${KNOWLEDGE_URI_PREFIX}${d.id}`),
+    auth: "선택: Authorization: Bearer <개인 토큰>. 인증 시 grave://history 개인 리소스 추가 노출.",
     usage:
       "POST JSON-RPC 2.0 (initialize, tools/list, tools/call, prompts/list, prompts/get, resources/list, resources/read)",
   })

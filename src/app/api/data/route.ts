@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
+import crypto from "crypto"
 import { connectDB } from "@/lib/db/mongoose"
 import { Grave, UserData, Crush, AnalysisRecord, ChatHistory, ManseryeokChat, CoinLog } from "@/lib/db/models"
 
@@ -355,6 +356,25 @@ export async function POST(request: NextRequest) {
 
       case "msChat.delete": {
         await ManseryeokChat.deleteOne({ _id: payload.chatId, userId })
+        return NextResponse.json({ data: true })
+      }
+
+      // === MCP 개인 토큰 ===
+      case "mcp.token.get": {
+        const u = await UserData.findOne({ userId }).lean()
+        const d = u as Record<string, unknown> | null
+        return NextResponse.json({ data: { hasToken: !!d?.mcpTokenHash, hint: d?.mcpTokenHint || null } })
+      }
+      case "mcp.token.issue": {
+        // 강한 랜덤 토큰 발급 — 원문은 1회만 반환하고 DB엔 sha256 해시만 저장
+        const raw = "lc_" + crypto.randomBytes(24).toString("hex")
+        const hash = crypto.createHash("sha256").update(raw).digest("hex")
+        const hint = raw.slice(0, 9) + "…"
+        await UserData.findOneAndUpdate({ userId }, { $set: { mcpTokenHash: hash, mcpTokenHint: hint } }, { upsert: true })
+        return NextResponse.json({ data: { token: raw, hint } })
+      }
+      case "mcp.token.revoke": {
+        await UserData.findOneAndUpdate({ userId }, { $unset: { mcpTokenHash: "", mcpTokenHint: "" } })
         return NextResponse.json({ data: true })
       }
 

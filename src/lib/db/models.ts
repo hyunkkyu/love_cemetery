@@ -108,6 +108,8 @@ export interface IUserData extends Document {
   inviteCode?: string
   invitedBy?: string
   inviteCount?: number
+  mcpTokenHash?: string // MCP 개인 토큰 sha256 해시 (원문 미저장)
+  mcpTokenHint?: string // 표시용 토큰 앞부분 힌트
 }
 
 const UserDataSchema = new Schema<IUserData>({
@@ -118,6 +120,8 @@ const UserDataSchema = new Schema<IUserData>({
   inviteCode: { type: String, unique: true, sparse: true },
   invitedBy: String,
   inviteCount: { type: Number, default: 0 },
+  mcpTokenHash: { type: String, index: true, sparse: true },
+  mcpTokenHint: String,
 }, { timestamps: true })
 
 // 썸 (현재 만나는 사람)

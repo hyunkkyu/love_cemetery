@@ -27,6 +27,17 @@ const TYPE_STYLE: Record<string, { label: string; color: string; bg: string }> =
  */
 const NOTICES: Notice[] = [
   {
+    version: "2.5.4",
+    date: "2026-06-26",
+    title: "MCP 개인 토큰 인증 + 내 연애기록 개인화(RAG)",
+    type: "feature",
+    items: [
+      "🔑 마이페이지에서 MCP 개인 토큰 발급/폐기 (sha256 해시 저장, 원문 1회 표시)",
+      "🔒 토큰 인증 시에만 grave://history 개인 리소스 노출 — 내 과거 연애 기록 분석 반영",
+      "🛡️ MCP 엔드포인트 IP 레이트리밋 추가",
+    ],
+  },
+  {
     version: "2.5.3",
     date: "2026-06-26",
     title: "MCP 하이브리드 확장 — 해석 지식 검색(RAG)",

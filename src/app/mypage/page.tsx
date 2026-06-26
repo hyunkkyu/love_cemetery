@@ -125,8 +125,114 @@ export default function MyPage() {
         </button>
       </div>
 
+      {/* MCP 연동 토큰 */}
+      <McpTokenSection />
+
       {/* 계정 삭제 */}
       <DeleteAccountSection />
+    </div>
+  )
+}
+
+function McpTokenSection() {
+  const [open, setOpen] = useState(false)
+  const [hasToken, setHasToken] = useState(false)
+  const [hint, setHint] = useState<string | null>(null)
+  const [issued, setIssued] = useState<string | null>(null) // 방금 발급한 원문(1회 표시)
+  const [busy, setBusy] = useState(false)
+  const [copied, setCopied] = useState(false)
+
+  useEffect(() => {
+    if (open && !issued) {
+      callData("mcp.token.get").then((d) => {
+        setHasToken(!!d?.hasToken)
+        setHint(d?.hint || null)
+      })
+    }
+  }, [open, issued])
+
+  const issue = async () => {
+    setBusy(true)
+    const d = await callData("mcp.token.issue")
+    setIssued(d?.token || null)
+    setHasToken(true)
+    setHint(d?.hint || null)
+    setBusy(false)
+  }
+  const revoke = async () => {
+    setBusy(true)
+    await callData("mcp.token.revoke")
+    setIssued(null)
+    setHasToken(false)
+    setHint(null)
+    setBusy(false)
+  }
+
+  const config = issued
+    ? JSON.stringify(
+        {
+          mcpServers: {
+            "love-cemetery-saju": {
+              command: "npx",
+              args: ["--cache", "/tmp/npm-cache", "-y", "mcp-remote", "https://love-cemetery.vercel.app/api/mcp", "--header", "Authorization: Bearer ${LC_TOKEN}"],
+              env: { LC_TOKEN: issued },
+            },
+          },
+        },
+        null,
+        2
+      )
+    : ""
+
+  return (
+    <div className="pt-4 border-t border-cemetery-border/30">
+      <button onClick={() => setOpen(!open)}
+        className="w-full py-3 bg-cemetery-card border border-cemetery-border rounded-2xl text-sm text-cemetery-ghost hover:text-cemetery-heading transition-colors">
+        🔌 MCP 연동 토큰 {open ? "▲" : "▼"}
+      </button>
+
+      {open && (
+        <div className="mt-3 bg-cemetery-card border border-cemetery-border rounded-2xl p-5 space-y-3 animate-fade-in">
+          <p className="text-xs text-cemetery-ghost/60 leading-relaxed">
+            Claude Desktop 등 MCP 클라이언트에서 <strong className="text-cemetery-heading">내 과거 연애 기록</strong>까지
+            분석에 활용하려면 개인 토큰이 필요합니다. 토큰은 발급 시 <strong className="text-yellow-400">한 번만</strong> 표시됩니다.
+          </p>
+
+          {issued && (
+            <div className="bg-cemetery-surface border border-green-500/20 rounded-xl p-3 space-y-2">
+              <p className="text-[10px] text-green-400">✓ 발급됨 — 지금 복사해두세요 (다시 볼 수 없어요)</p>
+              <code className="block text-[11px] text-cemetery-text break-all bg-black/30 rounded p-2">{issued}</code>
+              <button onClick={() => { navigator.clipboard.writeText(config); setCopied(true); setTimeout(() => setCopied(false), 1500) }}
+                className="w-full py-2 bg-cemetery-accent/20 border border-cemetery-accent/30 rounded-lg text-xs text-cemetery-heading">
+                {copied ? "복사됨!" : "claude_desktop_config.json 설정 복사"}
+              </button>
+            </div>
+          )}
+
+          {!issued && hasToken && (
+            <p className="text-xs text-cemetery-ghost/50">현재 토큰: <code className="text-cemetery-text">{hint}</code> (활성)</p>
+          )}
+          {!issued && !hasToken && (
+            <p className="text-xs text-cemetery-ghost/40">발급된 토큰이 없습니다.</p>
+          )}
+
+          <div className="flex gap-2">
+            <button onClick={issue} disabled={busy}
+              className="flex-1 py-2 bg-cemetery-accent/20 border border-cemetery-accent/30 disabled:opacity-40 rounded-xl text-xs text-cemetery-heading">
+              {hasToken ? "재발급" : "토큰 발급"}
+            </button>
+            {hasToken && (
+              <button onClick={revoke} disabled={busy}
+                className="flex-1 py-2 bg-red-900/10 border border-red-500/20 disabled:opacity-40 rounded-xl text-xs text-red-400/70">
+                폐기
+              </button>
+            )}
+          </div>
+          <p className="text-[10px] text-cemetery-ghost/30 leading-relaxed">
+            재발급하면 이전 토큰은 즉시 무효화됩니다. 토큰이 유출되면 폐기 후 재발급하세요.
+          </p>
+        </div>
+      )}
     </div>
   )
 }
