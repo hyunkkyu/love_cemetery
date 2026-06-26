@@ -3,8 +3,8 @@
 import { useState, useRef } from "react"
 import type { Grave, GraveGrade } from "@/types"
 import { GRAVE_GRADES } from "@/types"
-import { parseKakaoFile, analyzeChat } from "@/lib/kakao-parser"
 import { calculateManseryeok, calculateCompatibility } from "@/lib/manseryeok"
+import { ChatUpload, type ChatUploadResult } from "@/components/ChatUpload"
 import { DateInput } from "@/components/DateInput"
 import { GenderSelect } from "@/components/GenderSelect"
 
@@ -55,7 +55,7 @@ export function GraveForm({ onSave, initial, initialGrade }: GraveFormProps) {
     persona: initial?.persona || "",
   })
   const [photo, setPhoto] = useState<string | undefined>(initial?.photo)
-  const [chatFile, setChatFile] = useState<File | null>(null)
+  const [chatResult, setChatResult] = useState<ChatUploadResult | null>(null)
   const [processing, setProcessing] = useState(false)
   const photoRef = useRef<HTMLInputElement>(null)
 
@@ -195,28 +195,9 @@ export function GraveForm({ onSave, initial, initialGrade }: GraveFormProps) {
     setProcessing(true)
 
     try {
-      let chatAnalysis = undefined
-      let chatSamples: string[] | undefined = undefined
-
-      if (chatFile) {
-        const text = await chatFile.text()
-        const messages = parseKakaoFile(text, chatFile.name)
-        chatAnalysis = analyzeChat(messages)
-
-        const senders = Object.keys(chatAnalysis.messagesByPerson)
-        const otherPerson = senders.length >= 2
-          ? senders.reduce((a, b) =>
-              chatAnalysis!.messagesByPerson[a] < chatAnalysis!.messagesByPerson[b] ? a : b
-            )
-          : senders[0]
-
-        if (otherPerson) {
-          chatSamples = messages
-            .filter((m) => m.sender === otherPerson && m.message.length > 5 && m.message.length < 200)
-            .slice(-200)
-            .map((m) => m.message)
-        }
-      }
+      // 본인을 지정한 경우에만 카톡 분석을 포함 (미지정 시 분석에 미반영)
+      const chatAnalysis = chatResult?.analysis
+      const chatSamples = chatResult?.partnerSamples
 
       let manseryeok = undefined
       let myManseryeok = undefined
@@ -582,21 +563,11 @@ export function GraveForm({ onSave, initial, initialGrade }: GraveFormProps) {
           </div>
 
           {/* 카카오톡 파일 */}
-          <div>
-            <label className="block text-sm text-cemetery-ghost mb-1">💬 카카오톡 대화 파일 (선택)</label>
-            <input
-              type="file"
-              accept=".txt,.csv"
-              onChange={(e) => setChatFile(e.target.files?.[0] || null)}
-              className="w-full px-3 py-2 bg-cemetery-surface border border-cemetery-border rounded-xl
-                text-cemetery-text file:mr-4 file:py-1 file:px-3 file:rounded file:border-0
-                file:bg-cemetery-accent file:text-white file:cursor-pointer"
-            />
-            <p className="text-xs text-cemetery-ghost/40 mt-1">
-              카카오톡 &gt; 채팅방 &gt; 설정 &gt; 대화 내보내기로 저장한 .txt 파일
-              {chatFile && " • 업로드하면 상대와의 AI 대화도 가능해요!"}
-            </p>
-          </div>
+          <ChatUpload
+            label="💬 카카오톡 대화 파일 (선택)"
+            hint="카카오톡 > 채팅방 > 설정 > 대화 내보내기로 저장한 .txt 파일"
+            onChange={setChatResult}
+          />
         </div>
       )}
 

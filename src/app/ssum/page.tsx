@@ -8,7 +8,7 @@ import { calculateManseryeok, calculateCompatibility } from "@/lib/manseryeok"
 import { DateInput } from "@/components/DateInput"
 import { GenderSelect } from "@/components/GenderSelect"
 import { ChatStats } from "@/components/ChatStats"
-import { parseKakaoFile, analyzeChat } from "@/lib/kakao-parser"
+import { ChatUpload, type ChatUploadResult } from "@/components/ChatUpload"
 import type { ChatAnalysis } from "@/types"
 
 const SSUM_QUOTES = [
@@ -60,7 +60,7 @@ export default function SsumPage() {
   const [factLevel, setFactLevel] = useState(3)
   const [quoteIdx, setQuoteIdx] = useState(0)
   const [saving, setSaving] = useState(false)
-  const [chatFile, setChatFile] = useState<File | null>(null)
+  const [chatResult, setChatResult] = useState<ChatUploadResult | null>(null)
 
   const hourOptions = [
     { value: "", label: "모름" }, { value: "0", label: "자시 (23:30~01:30)" }, { value: "2", label: "축시 (01:30~03:30)" },
@@ -102,13 +102,8 @@ export default function SsumPage() {
     if (!form.nickname || saving) return
     setSaving(true)
     try {
-      // 카톡 파일 분석
-      let chatAnalysis: ChatAnalysis | undefined
-      if (chatFile) {
-        const text = await chatFile.text()
-        const messages = parseKakaoFile(text, chatFile.name)
-        if (messages.length > 0) chatAnalysis = analyzeChat(messages)
-      }
+      // 본인을 지정한 경우에만 카톡 분석을 포함 (미지정 시 분석에 미반영)
+      const chatAnalysis: ChatAnalysis | undefined = chatResult?.analysis
 
       let manseryeok, myManseryeok, compatibility
       if (form.birthDate) {
@@ -129,7 +124,7 @@ export default function SsumPage() {
       setEditingId(null)
       setForm({ nickname: "", birthDate: "", birthTime: "", myBirthDate: "", myBirthTime: "", duration: "", howWeMet: "", myOpinion: "", lastMessage: "", persona: "" })
       setSignals([])
-      setChatFile(null)
+      setChatResult(null)
       reload()
     } catch (err) {
       alert(err instanceof Error ? err.message : "저장 실패")
@@ -304,18 +299,11 @@ export default function SsumPage() {
           </div>
 
           {/* 카카오톡 파일 */}
-          <div>
-            <label className="block text-xs text-cemetery-ghost/50 mb-1">💬 카카오톡 대화 파일 (선택)</label>
-            <input type="file" accept=".txt,.csv"
-              onChange={(e) => setChatFile(e.target.files?.[0] || null)}
-              className="w-full px-3 py-2 bg-cemetery-surface border border-cemetery-border rounded-lg
-                text-cemetery-text text-sm file:mr-3 file:py-1 file:px-3 file:rounded file:border-0
-                file:bg-cemetery-accent file:text-white file:cursor-pointer file:text-xs" />
-            <p className="text-[10px] text-cemetery-ghost/30 mt-1">
-              카톡 &gt; 채팅방 &gt; 설정 &gt; 대화 내보내기 (.txt)
-              {chatFile && " ✓ 파일 선택됨"}
-            </p>
-          </div>
+          <ChatUpload
+            label="💬 카카오톡 대화 파일 (선택)"
+            hint="카톡 > 채팅방 > 설정 > 대화 내보내기 (.txt)"
+            onChange={setChatResult}
+          />
 
           <button type="button" onClick={handleSave} disabled={saving || !form.nickname}
             className="w-full py-3 bg-cemetery-accent hover:bg-cemetery-accent-dim disabled:opacity-40 rounded-xl font-semibold text-sm transition-colors cute-press">

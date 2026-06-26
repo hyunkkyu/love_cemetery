@@ -27,6 +27,17 @@ const TYPE_STYLE: Record<string, { label: string; color: string; bg: string }> =
  */
 const NOTICES: Notice[] = [
   {
+    version: "2.5.1",
+    date: "2026-06-26",
+    title: "카톡 분석 본인 지정 기능 추가",
+    type: "feature",
+    items: [
+      "💬 카톡 업로드 시 대화 참여자 중 '본인(나)' 지정 단계 추가",
+      "🔒 본인을 지정하지 않으면 카톡 내용은 분석에 반영되지 않음",
+      "🎯 본인 지정으로 상대방을 정확히 구분 — AI 대화·연애 분석 정밀도 향상",
+    ],
+  },
+  {
     version: "2.5.0",
     date: "2026-06-25",
     title: "사주 분석 정밀도 대폭 강화 & 연장질문 개선",

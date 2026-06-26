@@ -14,7 +14,7 @@ import { calculateManseryeok, calculateCompatibility } from "@/lib/manseryeok"
 import { DateInput } from "@/components/DateInput"
 import { GenderSelect } from "@/components/GenderSelect"
 import { PillarDisplay } from "@/components/PillarDisplay"
-import { parseKakaoFile, analyzeChat } from "@/lib/kakao-parser"
+import { ChatUpload } from "@/components/ChatUpload"
 import type { ChatAnalysis } from "@/types"
 
 interface CurrentPerson {
@@ -37,7 +37,6 @@ export default function LovePage() {
     persona: "",
     chatStyle: "",
   })
-  const [chatFile, setChatFile] = useState<File | null>(null)
   const [chatAnalysis, setChatAnalysis] = useState<ChatAnalysis | null>(null)
   const [graves, setGraves] = useState<Grave[]>([])
   const [crushes, setCrushes] = useState<CrushData[]>([])
@@ -90,16 +89,6 @@ export default function LovePage() {
 
   const handleAnalyze = async () => {
     if (!person.birthDate || !myBirthDate) return
-
-    // 카톡 파일 파싱
-    if (chatFile) {
-      try {
-        const text = await chatFile.text()
-        const messages = parseKakaoFile(text, chatFile.name)
-        const analysis = analyzeChat(messages)
-        setChatAnalysis(analysis)
-      } catch { /* ignore */ }
-    }
 
     const [py, pm, pd] = person.birthDate.split("-").map(Number)
     const pHour = person.birthTime ? parseInt(person.birthTime) : 12
@@ -382,18 +371,11 @@ export default function LovePage() {
 
           {/* 카카오톡 파일 업로드 */}
           <div>
-            <label className="block text-xs text-pink-200/70 mb-1">💬 카카오톡 대화 파일 (선택)</label>
-            <input
-              type="file"
-              accept=".txt,.csv"
-              onChange={(e) => { setChatFile(e.target.files?.[0] || null); setChatAnalysis(null) }}
-              className="w-full px-3 py-2 rounded-xl love-input text-sm
-                file:mr-3 file:py-1 file:px-3 file:rounded-lg file:border-0
-                file:bg-pink-500/20 file:text-pink-300 file:cursor-pointer file:text-xs"
+            <ChatUpload
+              label="💬 카카오톡 대화 파일 (선택)"
+              hint="카톡 내보내기 .txt 파일을 첨부하면 대화 패턴까지 분석해요"
+              onChange={(r) => setChatAnalysis(r?.analysis ?? null)}
             />
-            <p className="text-[10px] text-pink-200/50 mt-1">
-              카톡 내보내기 .txt 파일을 첨부하면 대화 패턴까지 분석해요
-            </p>
             {chatAnalysis && (
               <div className="mt-2 bg-pink-500/5 rounded-xl p-3 space-y-1">
                 <p className="text-xs text-pink-200/80">✅ 분석 완료: {chatAnalysis.totalMessages.toLocaleString()}개 메시지</p>
