@@ -27,6 +27,17 @@ const TYPE_STYLE: Record<string, { label: string; color: string; bg: string }> =
  */
 const NOTICES: Notice[] = [
   {
+    version: "2.5.2",
+    date: "2026-06-26",
+    title: "운명분석 카톡 반영 + 포함 여부 표시",
+    type: "feature",
+    items: [
+      "🔮 운명분석에도 카톡 업로드 추가 — 사주 성향과 실제 대화 패턴을 교차 분석",
+      "🔒 본인(나)을 지정해야만 카톡 대화가 분석에 반영됨",
+      "✅ 분석 결과 상단에 '카톡 대화 포함됨/미포함' 배지로 반영 여부 확인",
+    ],
+  },
+  {
     version: "2.5.1",
     date: "2026-06-26",
     title: "카톡 분석 본인 지정 기능 추가",

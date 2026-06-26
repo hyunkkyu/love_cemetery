@@ -5,6 +5,7 @@ import { connectDB } from "@/lib/db/mongoose"
 import { AiLog, Grave, UserData } from "@/lib/db/models"
 import { auth } from "@/lib/auth"
 import { currentSaeun } from "@/lib/manseryeok"
+import { calculateLifePath, getZodiacSign, calculateKua, calculateNameNumerology } from "@/core/numerology"
 
 export const maxDuration = 60
 
@@ -27,6 +28,13 @@ export async function POST(request: NextRequest) {
     const body = await request.json()
     const { manseryeok, birthDate, gender, name, mbti, category, question } = body
     const genderLabel = gender === "M" ? "남성" : gender === "F" ? "여성" : "미입력"
+
+    // 카톡 분석: 본인(selfName)을 지정한 경우에만 클라이언트가 전달 (미지정 시 undefined)
+    const chatAnalysis = body.chatAnalysis as
+      | { totalMessages: number; messagesByPerson: unknown; avgResponseTime: unknown; sentimentScore: number; loveTemperature: number; topTopics: unknown }
+      | undefined
+    const selfName: string | undefined = body.selfName
+    const partnerName: string | undefined = body.partnerName
 
     // 연장질문(멀티턴): 이전 분석 전문 + 사주 raw를 맥락으로 유지하고 대화 이어가기
     const followupQuestion: string | undefined = body.followupQuestion
@@ -157,6 +165,15 @@ ${saeun} 년 (${new Date().getFullYear()}년) — 위 사주의 십성·용신�
 ${nameSuri ? `- 수리성명학: 이름 "${name}" 총획 ${nameSuri.total}획 (글자별 ${nameSuri.perChar.map((c) => `${c.char}=${c.strokes}`).join(", ")}), 수리 ${nameSuri.suri}수 → 이 획수의 길흉을 해석에 반영` : ""}
 ${mbti ? `- MBTI: ${mbti} → 사주(특히 십성·신강약)로 본 성격과 MBTI 자기 인식의 일치점·괴리를 짚어주세요` : ""}
 
+${chatAnalysis ? `[카카오톡 대화 분석 (본인: ${selfName || "나"}${partnerName ? `, 상대: ${partnerName}` : ""})]
+총 메시지: ${chatAnalysis.totalMessages}개
+인원별 메시지: ${JSON.stringify(chatAnalysis.messagesByPerson)}
+평균 응답시간: ${JSON.stringify(chatAnalysis.avgResponseTime)}
+감정 점수: ${chatAnalysis.sentimentScore}/100
+연애 온도: ${chatAnalysis.loveTemperature}°
+자주 나눈 대화 주제: ${JSON.stringify(chatAnalysis.topTopics)}
+→ 위 사주 성향(십성·신강약)과 실제 대화 패턴(소통 방식·감정 표현·응답 속도·대화량 균형)을 교차하여 연애운·대인관계 분석에 반드시 반영하세요.
+` : ""}
 ${graveContext}${focusArea ? `[집중 분석 주제]: ${focusArea}` : ""}
 ${question ? `[사용자 질문]: ${question}` : ""}
 
@@ -186,81 +203,9 @@ ${focusArea
       await AiLog.create({ userId, type: "manseryeok", input: { birthDate, name, category, question }, output: interpretation, model: "gpt-4.1-mini" })
     } catch { /* 저장 실패해도 결과는 반환 */ }
 
-    return NextResponse.json({ interpretation })
+    return NextResponse.json({ interpretation, chatIncluded: !!chatAnalysis })
   } catch (error) {
     const msg = error instanceof Error ? error.message : "분석 중 오류"
     return NextResponse.json({ interpretation: "⚠️ " + msg }, { status: 500 })
   }
-}
-
-// 수리성명학: 한글 이름 획수 계산
-// 주의: 전통 수리성명학은 한자 획수(원획) 기준이나, 본 앱은 한글 입력만 받으므로
-// 한글 자모 곡획법(획을 그을 때의 실제 붓 움직임 수) 한 유파의 표를 사용한다.
-// 결과는 단정이 아닌 참고용으로 LLM에 전달된다.
-const CHO_STROKES = [2, 4, 1, 4, 4, 5, 2, 4, 9, 2, 4, 1, 3, 4, 4, 3, 4, 4, 3] // ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ (수리성명학 곡획 기준)
-const JUNG_STROKES = [2, 3, 3, 4, 2, 3, 3, 4, 2, 4, 5, 3, 3, 2, 4, 5, 3, 3, 1, 2, 1] // ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ
-const JONG_STROKES = [0, 2, 4, 5, 1, 4, 5, 4, 5, 6, 8, 10, 7, 9, 10, 7, 2, 4, 6, 2, 4, 1, 3, 4, 3, 4, 4, 3] // ""ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ
-
-function syllableStrokes(ch: string): number {
-  const code = ch.charCodeAt(0) - 0xac00
-  if (code < 0 || code > 11171) return 0 // 한글 음절이 아니면 0
-  const cho = Math.floor(code / 588)
-  const jung = Math.floor((code % 588) / 28)
-  const jong = code % 28
-  return (CHO_STROKES[cho] || 0) + (JUNG_STROKES[jung] || 0) + (JONG_STROKES[jong] || 0)
-}
-
-function calculateNameNumerology(name: string): { total: number; suri: number; perChar: { char: string; strokes: number }[] } {
-  const perChar = [...name.trim()]
-    .filter((c) => c.charCodeAt(0) >= 0xac00 && c.charCodeAt(0) <= 0xd7a3)
-    .map((char) => ({ char, strokes: syllableStrokes(char) }))
-  const total = perChar.reduce((s, c) => s + c.strokes, 0)
-  // 81수리: 81 초과 시 81을 뺀 나머지 (1~81)
-  const suri = total === 0 ? 0 : ((total - 1) % 81) + 1
-  return { total, suri, perChar }
-}
-
-// 수비학: 생명경로수 계산
-function calculateLifePath(y: number, m: number, d: number): number | null {
-  if (!y || !m || !d) return null
-  const sum = String(y) + String(m) + String(d)
-  let total = 0
-  for (const ch of sum) total += parseInt(ch)
-  while (total > 9 && total !== 11 && total !== 22 && total !== 33) {
-    let next = 0
-    for (const ch of String(total)) next += parseInt(ch)
-    total = next
-  }
-  return total
-}
-
-// 점성학: 태양 별자리
-function getZodiacSign(m: number, d: number): string | null {
-  if (!m || !d) return null
-  const signs = [
-    [1, 20, "물병자리"], [2, 19, "물고기자리"], [3, 21, "양자리"], [4, 20, "황소자리"],
-    [5, 21, "쌍둥이자리"], [6, 21, "게자리"], [7, 23, "사자자리"], [8, 23, "처녀자리"],
-    [9, 23, "천칭자리"], [10, 23, "전갈자리"], [11, 22, "사수자리"], [12, 22, "염소자리"],
-  ] as [number, number, string][]
-  for (let i = signs.length - 1; i >= 0; i--) {
-    if (m === signs[i][0] && d >= signs[i][1]) return signs[i][2]
-    if (m === signs[i][0] + 1 && d < signs[(i + 1) % 12][1]) return signs[i][2]
-  }
-  if (m === 1 && d < 20) return "염소자리"
-  return signs[m - 1]?.[2] || null
-}
-
-// 구성기학: 본명성 계산
-function calculateKua(y: number, m: number, d: number): number | null {
-  if (!y) return null
-  // 입춘 전이면 전년도
-  const adjustedYear = (m < 2 || (m === 2 && d < 4)) ? y - 1 : y
-  let sum = 0
-  for (const ch of String(adjustedYear)) sum += parseInt(ch)
-  while (sum > 9) {
-    let next = 0
-    for (const ch of String(sum)) next += parseInt(ch)
-    sum = next
-  }
-  return ((11 - sum) % 9) || 9
 }

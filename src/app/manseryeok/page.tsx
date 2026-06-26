@@ -7,6 +7,7 @@ import { calculateManseryeok } from "@/lib/manseryeok"
 import { PillarDisplay } from "@/components/PillarDisplay"
 import { DateInput } from "@/components/DateInput"
 import { GenderSelect } from "@/components/GenderSelect"
+import { ChatUpload, type ChatUploadResult } from "@/components/ChatUpload"
 import { dbSajuProfile } from "@/lib/community-client"
 
 const ANALYSIS_CATEGORIES = [
@@ -61,6 +62,8 @@ export default function ManseryeokPage() {
   const [selectedCategory, setSelectedCategory] = useState("")
   const [customQuestion, setCustomQuestion] = useState("")
   const [analysis, setAnalysis] = useState("")
+  const [chatResult, setChatResult] = useState<ChatUploadResult | null>(null)
+  const [analysisChatIncluded, setAnalysisChatIncluded] = useState(false)
   const [loading, setLoading] = useState(false)
   const [quoteIdx, setQuoteIdx] = useState(0)
 
@@ -284,6 +287,17 @@ export default function ManseryeokPage() {
           mbti: mbti || undefined,
           category: selectedCategory || undefined,
           question: customQuestion || undefined,
+          // 본인 지정한 경우에만 카톡 분석 포함 (미지정 시 undefined → 분석 미반영)
+          chatAnalysis: chatResult?.analysis ? {
+            totalMessages: chatResult.analysis.totalMessages,
+            messagesByPerson: chatResult.analysis.messagesByPerson,
+            avgResponseTime: chatResult.analysis.avgResponseTime,
+            sentimentScore: chatResult.analysis.sentimentScore,
+            loveTemperature: chatResult.analysis.loveTemperature,
+            topTopics: chatResult.analysis.topTopics,
+          } : undefined,
+          selfName: chatResult?.selfName,
+          partnerName: chatResult?.partnerName,
         }),
       })
       if (res.status === 401) { setAnalysis("⚠️ 로그인이 필요한 기능입니다. 로그인 후 다시 시도해주세요."); return }
@@ -291,6 +305,7 @@ export default function ManseryeokPage() {
       const data = await res.json()
       const text = data.interpretation || "분석 결과를 가져올 수 없습니다."
       setAnalysis(text)
+      setAnalysisChatIncluded(!!data.chatIncluded)
 
       // 분석 결과 자동 저장 (로그인 유저, 에러 아닌 경우)
       if (userId && !text.startsWith("⚠️")) {
@@ -459,6 +474,11 @@ export default function ManseryeokPage() {
                 rows={2} maxLength={500}
                 className="w-full px-3 py-2.5 bg-cemetery-surface border border-cemetery-border rounded-lg text-cemetery-text placeholder-cemetery-ghost/30 text-sm resize-none focus:border-cemetery-accent focus:outline-none" />
             </div>
+            <ChatUpload
+              label="💬 카카오톡 대화 파일 (선택 — 연애·대인관계 분석에 반영)"
+              hint="본인(나)을 지정해야 카톡 대화가 분석에 반영됩니다"
+              onChange={setChatResult}
+            />
             <button type="button" onClick={requestAnalysis} disabled={loading}
               className="w-full py-3 bg-cemetery-accent hover:bg-cemetery-accent-dim disabled:opacity-40 rounded-xl font-semibold transition-colors cute-press">
               {loading ? "6가지 학문으로 분석 중..." : "🔮 종합 운명 분석"}
@@ -483,7 +503,7 @@ export default function ManseryeokPage() {
           {/* 분석 결과 */}
           {analysis && !loading && (
             <div className="relative">
-              <AnalysisResult analysis={analysis} onReanalyze={() => { setAnalysis(""); requestAnalysis() }} />
+              <AnalysisResult analysis={analysis} chatIncluded={analysisChatIncluded} onReanalyze={() => { setAnalysis(""); requestAnalysis() }} />
               {/* 비로그인: 60%까지 보이고 블러 + 가입 유도 */}
               {!userId && (
                 <div className="absolute inset-0 top-[60%] flex flex-col items-center justify-end pb-8 rounded-b-2xl"
@@ -629,7 +649,7 @@ export default function ManseryeokPage() {
 }
 
 /** 분석 결과를 섹션별로 분리하여 접기/펼치기 가능하게 */
-function AnalysisResult({ analysis, onReanalyze }: { analysis: string; onReanalyze: () => void }) {
+function AnalysisResult({ analysis, chatIncluded, onReanalyze }: { analysis: string; chatIncluded: boolean; onReanalyze: () => void }) {
   const [collapsed, setCollapsed] = useState(false)
 
   // 분석 텍스트를 **소제목** 기준으로 섹션 분리
@@ -662,6 +682,13 @@ function AnalysisResult({ analysis, onReanalyze }: { analysis: string; onReanaly
       <div className="px-5 py-3 bg-cemetery-surface/50 flex items-center justify-between">
         <button onClick={() => setCollapsed(!collapsed)} className="flex items-center gap-2">
           <h2 className="text-sm font-semibold text-cemetery-heading">🔮 종합 분석 결과</h2>
+          <span
+            className={"text-[10px] px-2 py-0.5 rounded-full border " +
+              (chatIncluded
+                ? "text-green-400 bg-green-500/10 border-green-500/20"
+                : "text-cemetery-ghost/50 bg-cemetery-surface border-cemetery-border")}>
+            {chatIncluded ? "💬 카톡 대화 포함됨" : "카톡 미포함"}
+          </span>
           <span className="text-[10px] text-cemetery-ghost/40">{collapsed ? "▼" : "▲"}</span>
         </button>
         <div className="flex items-center gap-2">
