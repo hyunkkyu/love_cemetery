@@ -287,8 +287,8 @@ const BRANCH_CLASHES: [EarthlyBranch, EarthlyBranch, string][] = [
   ["사", "해", "사해충 - 방향성 차이"],
 ]
 
-/** 십성 관계 판별 */
-function getTenGodRelation(myStem: HeavenlyStem, otherStem: HeavenlyStem): string {
+/** 십성 관계 판별 (내 일간 기준으로 상대가 나에게 어떤 십성인지) */
+export function getTenGodRelation(myStem: HeavenlyStem, otherStem: HeavenlyStem): string {
   const myEl = STEM_ELEMENTS[myStem]
   const otherEl = STEM_ELEMENTS[otherStem]
   const myYY = STEM_YINYANG[myStem]
