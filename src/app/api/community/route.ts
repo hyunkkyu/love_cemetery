@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { connectDB } from "@/lib/db/mongoose"
+import { ensureDB, dbFailureResponse } from "@/lib/db/guard"
 import { Post, Comment, SajuProfile } from "@/lib/db/community-models"
 import { UserData } from "@/lib/db/models"
 import { auth } from "@/lib/auth"
@@ -25,7 +25,8 @@ export async function POST(request: NextRequest) {
 
   const { action, ...payload } = body
 
-  await connectDB()
+  const dbError = await ensureDB()
+  if (dbError) return dbError
 
   // 읽기 액션은 인증 불필요
   const readActions = ["posts.list", "posts.get", "comments.list", "saju.stats"]
@@ -355,6 +356,8 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: `Unknown action: ${action}` }, { status: 400 })
     }
   } catch (error) {
+    const dbFailure = dbFailureResponse(error)
+    if (dbFailure) return dbFailure
     const msg = "서버 오류가 발생했습니다"
     return NextResponse.json({ error: msg }, { status: 500 })
   }

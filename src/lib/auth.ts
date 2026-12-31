@@ -1,6 +1,12 @@
-import NextAuth from "next-auth"
+import NextAuth, { CredentialsSignin } from "next-auth"
 import Credentials from "next-auth/providers/credentials"
-import crypto from "crypto"
+import { connectDB } from "@/lib/db/mongoose"
+import { logDbError } from "@/lib/db/guard"
+
+/** DB 장애를 비밀번호 오류와 구분하기 위한 로그인 오류 */
+class DbUnavailableError extends CredentialsSignin {
+  code = "db_unavailable"
+}
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
   providers: [
@@ -18,11 +24,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         if (!nickname || !password || password.length < 8) return null
 
         try {
-          const mongoose = (await import("mongoose")).default
-          const MONGODB_URI = process.env.MONGODB_URI || "mongodb://localhost:27017/love-cemetery"
-          if (mongoose.connection.readyState === 0) {
-            await mongoose.connect(MONGODB_URI)
-          }
+          await connectDB()
 
           const { User } = await import("@/lib/db/models")
           const bcrypt = (await import("bcryptjs")).default
@@ -34,9 +36,9 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
             if (!match) return null
             return { id: user.userId, name: nickname }
           }
-        } catch {
-          // DB 연결 실패
-          return null
+        } catch (error) {
+          logDbError(error)
+          throw new DbUnavailableError()
         }
 
         // 미등록 유저 → 로그인 거부 (회원가입 필요)

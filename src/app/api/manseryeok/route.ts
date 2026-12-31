@@ -9,23 +9,42 @@ import { calculateLifePath, getZodiacSign, calculateKua, calculateNameNumerology
 
 export const maxDuration = 60
 
+// 비로그인 손님: IP당 하루 요청 한도 (분석 + 추가 질문 합산, AI 비용 보호용)
+const GUEST_DAILY_LIMIT = 10
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** "YYYY-MM-DD" 문자열이면서 실제 달력에 있는 날짜인지 확인 */
+function isRealDate(value: unknown): boolean {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const date = new Date(`${value}T00:00:00Z`)
+  return !isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
+}
+
 export async function POST(request: NextRequest) {
   try {
+    // 빈 입력으로 AI가 호출되거나 이용 횟수가 차감되지 않도록 먼저 검사
+    const body = await request.json().catch(() => null)
+    const hasValidInput =
+      isRealDate(body?.birthDate) &&
+      typeof body?.manseryeok?.summary === "string" && body.manseryeok.summary.trim() !== ""
+    if (!hasValidInput) {
+      return NextResponse.json({ interpretation: "⚠️ 생년월일을 입력하고 사주를 먼저 계산해주세요." }, { status: 400 })
+    }
+
     const session = await auth()
     const uid = (session?.user as { id?: string })?.id
 
-    // 비로그인: IP 기반 1회 무료 허용
+    // 비로그인: 가입 없이 이용 가능, IP 기반 하루 한도만 적용
     const { checkRateLimit } = await import("@/lib/rate-limit")
     if (!uid) {
       const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown"
       const guestKey = `guest-${ip}`
-      if (!checkRateLimit(guestKey, 1, 24 * 60 * 60 * 1000)) {
-        return NextResponse.json({ interpretation: "⚠️ 비로그인 무료 분석은 1회까지입니다. 회원가입하면 무제한!" }, { status: 401 })
+      if (!checkRateLimit(guestKey, GUEST_DAILY_LIMIT, DAY_MS)) {
+        return NextResponse.json({ interpretation: `⚠️ 오늘 무료 이용 횟수(${GUEST_DAILY_LIMIT}회)를 모두 사용했어요. 내일 다시 이용해주세요.` }, { status: 429 })
       }
     } else {
       if (!checkRateLimit(uid, 5, 60000)) return NextResponse.json({ interpretation: "⚠️ 너무 많은 요청입니다. 1분 후 다시 시도해주세요." }, { status: 429 })
     }
-    const body = await request.json()
     const { manseryeok, birthDate, gender, name, mbti, category, question } = body
     const genderLabel = gender === "M" ? "남성" : gender === "F" ? "여성" : "미입력"
 
@@ -91,6 +110,9 @@ export async function POST(request: NextRequest) {
         const coins = await refund()
         return NextResponse.json({ interpretation: followAnswer || "⚠️ 답변을 가져올 수 없습니다. (코인은 환불되었어요)", coins }, { status: 502 })
       }
+
+      // 손님은 기록을 남기지 않음
+      if (!uid) return NextResponse.json({ interpretation: followAnswer })
 
       let coins: number | undefined
       try {
@@ -222,12 +244,13 @@ ${focusArea
 
     const interpretation = await callLLM(prompt, "heavy", "fortune")
 
-    try {
-      await connectDB()
-      const session = await auth()
-      const userId = (session?.user as { id?: string })?.id
-      await AiLog.create({ userId, type: "manseryeok", input: { birthDate, name, category, question }, output: interpretation, model: "gpt-4.1-mini" })
-    } catch { /* 저장 실패해도 결과는 반환 */ }
+    // 손님은 기록을 남기지 않음 (로그인 유저만 저장)
+    if (uid) {
+      try {
+        await connectDB()
+        await AiLog.create({ userId: uid, type: "manseryeok", input: { birthDate, name, category, question }, output: interpretation, model: "gpt-4.1-mini" })
+      } catch { /* 저장 실패해도 결과는 반환 */ }
+    }
 
     return NextResponse.json({ interpretation, chatIncluded: !!chatAnalysis })
   } catch (error) {

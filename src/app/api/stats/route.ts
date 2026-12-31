@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { connectDB } from "@/lib/db/mongoose"
+import { ensureDB, dbFailureResponse } from "@/lib/db/guard"
 import { Grave } from "@/lib/db/models"
 import { SajuProfile } from "@/lib/db/community-models"
 import { auth } from "@/lib/auth"
@@ -24,7 +24,8 @@ export async function POST(request: NextRequest) {
   try { body = await request.json() } catch { return NextResponse.json({ error: "Invalid JSON" }, { status: 400 }) }
 
   const { action } = body
-  await connectDB()
+  const dbError = await ensureDB()
+  if (dbError) return dbError
 
   const session = await auth()
   const userId = (session?.user as { id?: string })?.id
@@ -289,6 +290,8 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: `Unknown action: ${action}` }, { status: 400 })
     }
   } catch (error) {
+    const dbFailure = dbFailureResponse(error)
+    if (dbFailure) return dbFailure
     const msg = "서버 오류가 발생했습니다"
     return NextResponse.json({ error: msg }, { status: 500 })
   }

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import crypto from "crypto"
-import { connectDB } from "@/lib/db/mongoose"
+import { ensureDB, dbFailureResponse } from "@/lib/db/guard"
 import { Grave, UserData, Crush, AnalysisRecord, ChatHistory, ManseryeokChat, CoinLog } from "@/lib/db/models"
 
 async function logCoin(userId: string, amount: number, reason: string) {
@@ -38,7 +38,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   }
 
-  await connectDB()
+  const dbError = await ensureDB()
+  if (dbError) return dbError
 
   try {
     switch (action) {
@@ -382,6 +383,8 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: `Unknown action: ${action}` }, { status: 400 })
     }
   } catch (error) {
+    const dbFailure = dbFailureResponse(error)
+    if (dbFailure) return dbFailure
     const msg = error instanceof Error ? error.message : "DB 오류"
     return NextResponse.json({ error: msg }, { status: 500 })
   }

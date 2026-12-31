@@ -27,6 +27,18 @@ const TYPE_STYLE: Record<string, { label: string; color: string; bg: string }> =
  */
 const NOTICES: Notice[] = [
   {
+    version: "2.7.0",
+    date: "2026-12-31",
+    title: "가입 없이 사주 전체 보기 + 이메일 인증 제거",
+    type: "improve",
+    items: [
+      "👻 로그인 없이 사주 분석 전체 결과와 추가 질문까지 이용 (임시 손님 ID, 하루 10회)",
+      "🔒 손님의 사주 결과와 질문은 저장하지 않음",
+      "📧 묘지기 등록 시 이메일 인증 단계 제거",
+      "🛠️ 저장소 연결 장애 시 빈 오류 대신 안내 문구 표시",
+    ],
+  },
+  {
     version: "2.6.0",
     date: "2026-08-24",
     title: "AI 사주 분석 프롬프트 대폭 개선 — 전문 명리 분석 체계 도입",

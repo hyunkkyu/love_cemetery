@@ -41,7 +41,9 @@ function LoginInner() {
       if (!result) {
         setError("로그인 응답을 받지 못했습니다")
       } else if (result.error) {
-        setError("닉네임 또는 비밀번호를 다시 확인해주세요")
+        setError(result.code === "db_unavailable"
+          ? "지금은 저장소에 연결할 수 없어요. 잠시 후 다시 시도해주세요."
+          : "닉네임 또는 비밀번호를 다시 확인해주세요")
       } else if (result.url) {
         router.push(callbackUrl)
         router.refresh()

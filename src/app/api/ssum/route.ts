@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { connectDB } from "@/lib/db/mongoose"
+import { ensureDB, dbFailureResponse } from "@/lib/db/guard"
 import { SsumBung } from "@/lib/db/models"
 import { auth } from "@/lib/auth"
 import { callLLM } from "@/lib/llm"
@@ -19,7 +19,8 @@ export async function POST(request: NextRequest) {
   const userId = (session?.user as { id?: string })?.id
   if (!userId) return NextResponse.json({ error: "로그인이 필요합니다" }, { status: 401 })
 
-  await connectDB()
+  const dbError = await ensureDB()
+  if (dbError) return dbError
   const { action } = body
 
   try {
@@ -166,6 +167,8 @@ ${factLevel >= 5 ? "- '야 솔직히...' 수준으로 거침없이. 단, 마지�
         return NextResponse.json({ error: "Unknown action" }, { status: 400 })
     }
   } catch (error) {
+    const dbFailure = dbFailureResponse(error)
+    if (dbFailure) return dbFailure
     const msg = "서버 오류가 발생했습니다"
     return NextResponse.json({ error: msg }, { status: 500 })
   }

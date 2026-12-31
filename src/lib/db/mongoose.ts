@@ -9,10 +9,15 @@ if (!cached) {
 }
 
 export async function connectDB() {
-  if (cached!.conn) return cached!.conn
+  // 한 번 연결된 뒤 끊긴 경우 캐시를 버리고 다시 연결
+  if (cached!.conn && cached!.conn.connection.readyState === 1) return cached!.conn
+  if (cached!.conn) {
+    cached!.conn = null
+    cached!.promise = null
+  }
 
   if (!cached!.promise) {
-    cached!.promise = mongoose.connect(MONGODB_URI)
+    cached!.promise = mongoose.connect(MONGODB_URI, { serverSelectionTimeoutMS: 8000 })
   }
 
   try {

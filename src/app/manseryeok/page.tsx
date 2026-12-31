@@ -49,8 +49,15 @@ const LIFE_QUOTES = [
 
 interface ChatMsg { role: "user" | "ai"; text: string }
 
+// 로그인 상태가 바뀌면 key로 화면 전체를 새로 만들어 이전 사용자의 입력·결과·대화·코인이 섞이지 않게 함
 export default function ManseryeokPage() {
   const { data: session } = useSession()
+  const userId = (session?.user as { id?: string })?.id
+  return <ManseryeokInner key={userId ?? "guest"} />
+}
+
+function ManseryeokInner() {
+  const { data: session, status } = useSession()
   const userId = (session?.user as { id?: string })?.id
 
   const [birthDate, setBirthDate] = useState("")
@@ -79,6 +86,12 @@ export default function ManseryeokPage() {
   const [myProfileLoaded, setMyProfileLoaded] = useState(false)
   const chatEndRef = useRef<HTMLDivElement>(null)
 
+  // 비로그인 손님용 임시 ID (화면 표시 전용 — 서버·브라우저 어디에도 저장하지 않음)
+  const [guestId, setGuestId] = useState("")
+  useEffect(() => {
+    setGuestId(Math.random().toString(36).slice(2, 8).toUpperCase())
+  }, [])
+
   const hourOptions = [
     { value: "", label: "모름 (정오로 계산)" },
     { value: "0", label: "자시 (23:30~01:30)" }, { value: "2", label: "축시 (01:30~03:30)" },
@@ -102,6 +115,13 @@ export default function ManseryeokPage() {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" })
   }, [chatMessages])
 
+  // 사용자가 바뀌어 화면이 교체되면, 진행 중이던 요청의 응답은 버림
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+
   // 코인 + 저장된 채팅 조회
   useEffect(() => {
     if (!userId) return
@@ -112,31 +132,6 @@ export default function ManseryeokPage() {
     }).then(r => r.json()).then(d => setChatCoins(d.data?.coins || 0)).catch(() => {})
 
     loadSavedChats()
-  }, [userId])
-
-  // 로그인 후 분석 결과 복원 (회원가입/로그인 후 돌아온 경우)
-  useEffect(() => {
-    if (!userId) return
-    const raw = sessionStorage.getItem("ms-pending")
-    if (!raw) return
-    sessionStorage.removeItem("ms-pending")
-    try {
-      const pending = JSON.parse(raw)
-      if (pending.birthDate) setBirthDate(pending.birthDate)
-      if (pending.birthTime) setBirthTime(pending.birthTime)
-      if (pending.gender) setGender(pending.gender)
-      if (pending.name) setName(pending.name)
-      if (pending.selectedCategory) setSelectedCategory(pending.selectedCategory)
-      if (pending.customQuestion) setCustomQuestion(pending.customQuestion)
-      if (pending.analysis) setAnalysis(pending.analysis)
-      // 사주 재계산
-      if (pending.birthDate) {
-        const [y, m, d] = pending.birthDate.split("-").map(Number)
-        const hour = pending.birthTime ? parseInt(pending.birthTime) : 12
-        setResult(calculateManseryeok(y, m, d, hour))
-      }
-      setMyProfileLoaded(true) // 프로필 자동 로딩 억제
-    } catch { /* ignore */ }
   }, [userId])
 
   // 본인 사주 프로필 자동 불러오기
@@ -230,19 +225,9 @@ export default function ManseryeokPage() {
     } catch { alert("오류가 발생했습니다") }
   }
 
-  // 비로그인 시 분석 결과를 sessionStorage에 저장 (회원가입 후 복원용)
-  const savePendingAnalysis = () => {
-    try {
-      sessionStorage.setItem("ms-pending", JSON.stringify({
-        birthDate, birthTime, gender, name,
-        selectedCategory, customQuestion, analysis,
-      }))
-    } catch { /* ignore */ }
-  }
-
   // 기존 채팅이 있으면 저장 후 리셋
   const saveAndResetChat = async () => {
-    if (chatMessages.length > 0 && analysis) {
+    if (userId && chatMessages.length > 0 && analysis) {
       await saveChatToDb(chatMessages)
       loadSavedChats()
     }
@@ -275,6 +260,7 @@ export default function ManseryeokPage() {
 
   const requestAnalysis = async () => {
     if (!result) return
+    const isStale = () => !mountedRef.current
     await saveAndResetChat()
     setLoading(true)
     try {
@@ -300,10 +286,17 @@ export default function ManseryeokPage() {
           partnerName: chatResult?.partnerName,
         }),
       })
-      if (res.status === 401) { setAnalysis("⚠️ 로그인이 필요한 기능입니다. 로그인 후 다시 시도해주세요."); return }
-      if (!res.ok) { setAnalysis("분석 서버 오류. 다시 시도해주세요."); return }
+      if (res.status === 429 || res.status === 400) {
+        const limited = await res.json()
+        if (isStale()) return
+        setAnalysis(limited.interpretation || "⚠️ 요청이 너무 많습니다. 잠시 후 다시 시도해주세요.")
+        return
+      }
+      if (isStale()) return
+      if (!res.ok) { setAnalysis("⚠️ 분석 서버 오류. 다시 시도해주세요."); return }
       const data = await res.json()
-      const text = data.interpretation || "분석 결과를 가져올 수 없습니다."
+      if (isStale()) return
+      const text = data.interpretation || "⚠️ 분석 결과를 가져올 수 없습니다."
       setAnalysis(text)
       setAnalysisChatIncluded(!!data.chatIncluded)
 
@@ -327,7 +320,7 @@ export default function ManseryeokPage() {
         } catch { /* ignore */ }
       }
     } catch {
-      setAnalysis("분석을 가져오는 데 실패했습니다.")
+      if (!isStale()) setAnalysis("⚠️ 분석을 가져오는 데 실패했습니다.")
     } finally {
       setLoading(false)
     }
@@ -336,6 +329,7 @@ export default function ManseryeokPage() {
   const handleChat = async () => {
     if (!chatInput.trim() || chatLoading || !result) return
 
+    const isStale = () => !mountedRef.current
     const userMsg = chatInput.trim()
     setChatInput("")
     setChatMessages((prev) => [...prev, { role: "user", text: userMsg }])
@@ -359,6 +353,7 @@ export default function ManseryeokPage() {
         }),
       })
       const data = await res.json()
+      if (isStale()) return
       if (typeof data.coins === "number") setChatCoins(data.coins)
       const answer: string = data.interpretation || ""
 
@@ -369,10 +364,10 @@ export default function ManseryeokPage() {
       }
       const newMsgs: ChatMsg[] = [...chatMessages, { role: "user", text: userMsg }, { role: "ai", text: answer }]
       setChatMessages(newMsgs)
-      // 자동 저장
-      saveChatToDb(newMsgs)
+      // 자동 저장 (로그인 유저만)
+      if (userId) saveChatToDb(newMsgs)
     } catch {
-      setChatMessages((prev) => [...prev, { role: "ai", text: "⚠️ 답변 중 오류가 발생했습니다." }])
+      if (!isStale()) setChatMessages((prev) => [...prev, { role: "ai", text: "⚠️ 답변 중 오류가 발생했습니다." }])
     } finally {
       setChatLoading(false)
     }
@@ -385,6 +380,11 @@ export default function ManseryeokPage() {
         <p className="text-sm text-cemetery-ghost">
           사주명리(십성·신강약) · 수비학 · 점성학 · 구성기학 · 수리성명학
         </p>
+        {status === "unauthenticated" && guestId && (
+          <p className="text-xs text-cemetery-ghost/50">
+            👻 손님 유령 #{guestId} · 가입 없이 이용 중 (결과는 저장되지 않아요)
+          </p>
+        )}
       </div>
 
       {/* 입력 폼 */}
@@ -504,38 +504,16 @@ export default function ManseryeokPage() {
           {analysis && !loading && (
             <div className="relative">
               <AnalysisResult analysis={analysis} chatIncluded={analysisChatIncluded} onReanalyze={() => { setAnalysis(""); requestAnalysis() }} />
-              {/* 비로그인: 60%까지 보이고 블러 + 가입 유도 */}
-              {!userId && (
-                <div className="absolute inset-0 top-[60%] flex flex-col items-center justify-end pb-8 rounded-b-2xl"
-                  style={{ background: "linear-gradient(to bottom, transparent 0%, rgba(10,10,18,0.97) 50%)" }}>
-                  <div className="text-center space-y-3 px-4">
-                    <p className="text-cemetery-heading font-bold text-sm">전체 결과 + 추가 질문은 회원만!</p>
-                    <p className="text-cemetery-ghost/50 text-xs">가입하면 500코인 + 무제한 분석</p>
-                    <div className="flex flex-col sm:flex-row gap-2 justify-center">
-                      <a href="/register?callbackUrl=/manseryeok"
-                        onClick={() => savePendingAnalysis()}
-                        className="px-6 py-2.5 bg-cemetery-accent hover:bg-cemetery-accent-dim rounded-xl text-sm font-semibold transition-colors">
-                        회원가입하고 전체 보기
-                      </a>
-                      <a href="/login?callbackUrl=/manseryeok"
-                        onClick={() => savePendingAnalysis()}
-                        className="px-6 py-2.5 bg-cemetery-surface border border-cemetery-border hover:border-cemetery-accent rounded-xl text-xs text-cemetery-ghost transition-colors">
-                        이미 계정이 있어요
-                      </a>
-                    </div>
-                  </div>
-                </div>
-              )}
             </div>
           )}
 
-          {/* 후속 채팅 (로그인 유저만) */}
-          {analysis && !loading && userId && (
+          {/* 후속 채팅 (손님도 이용 가능, 저장은 로그인 유저만) */}
+          {analysis && !loading && (userId || !analysis.startsWith("⚠️")) && (
             <div className="bg-cemetery-card border border-cemetery-border rounded-2xl overflow-hidden">
               <div className="px-5 py-3 bg-cemetery-surface/50 flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-cemetery-heading">💬 추가 질문</h3>
                 <span className="text-[10px] text-yellow-400">
-                  {chatMessages.length === 0 ? "✨ 첫 질문 무료!" : "🪙 50코인/회"} {chatCoins !== null ? `(보유: ${chatCoins})` : ""}
+                  {!userId ? "✨ 무료" : chatMessages.length === 0 ? "✨ 첫 질문 무료!" : "🪙 50코인/회"} {chatCoins !== null ? `(보유: ${chatCoins})` : ""}
                 </span>
               </div>
 

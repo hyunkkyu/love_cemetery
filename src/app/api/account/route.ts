@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
-import { connectDB } from "@/lib/db/mongoose"
-import { User, EmailVerification } from "@/lib/db/models"
+import { ensureDB, dbFailureResponse } from "@/lib/db/guard"
+import { User } from "@/lib/db/models"
+import { checkRateLimit } from "@/lib/rate-limit"
 import bcrypt from "bcryptjs"
 import crypto from "crypto"
 
@@ -10,57 +11,16 @@ export async function POST(request: NextRequest) {
   let body: Record<string, unknown>
   try { body = await request.json() } catch { return NextResponse.json({ error: "Invalid JSON" }, { status: 400 }) }
 
-  await connectDB()
+  const dbError = await ensureDB()
+  if (dbError) return dbError
   const { action } = body
 
   try {
     switch (action) {
-      // 이메일 인증 코드 발송
-      case "sendVerifyCode": {
-        const email = String(body.email || "").trim().toLowerCase()
-        if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-          return NextResponse.json({ error: "올바른 이메일을 입력해주세요" }, { status: 400 })
-        }
-
-        // 이미 등록된 이메일 체크
-        const exists = await User.findOne({ email })
-        if (exists) {
-          return NextResponse.json({ error: "이미 등록된 이메일입니다" }, { status: 400 })
-        }
-
-        // 60초 내 재발송 방지
-        const prev = await EmailVerification.findOne({ email }).lean()
-        if (prev) {
-          const elapsed = Date.now() - new Date((prev as Record<string, unknown>).createdAt as string).getTime()
-          if (elapsed < 60 * 1000) {
-            return NextResponse.json({ error: "잠시 후 다시 시도해주세요 (60초 제한)" }, { status: 429 })
-          }
-        }
-
-        // 6자리 코드 생성 → MongoDB 저장 (5분 TTL)
-        const code = String(Math.floor(100000 + Math.random() * 900000))
-        await EmailVerification.findOneAndUpdate(
-          { email },
-          { code, expiresAt: new Date(Date.now() + 5 * 60 * 1000) },
-          { upsert: true, new: true, setDefaultsOnInsert: true }
-        )
-
-        try {
-          const { sendVerifyCode } = await import("@/lib/mailer")
-          await sendVerifyCode(email, code)
-        } catch {
-          await EmailVerification.deleteOne({ email })
-          return NextResponse.json({ error: "이메일 발송에 실패했습니다" }, { status: 500 })
-        }
-
-        return NextResponse.json({ data: { sent: true } })
-      }
-
       case "register": {
         const nickname = String(body.nickname || "").trim()
         const email = String(body.email || "").trim().toLowerCase()
         const password = String(body.password || "")
-        const verifyCode = String(body.verifyCode || "").trim()
 
         // 닉네임 검증
         if (nickname.length < 2 || nickname.length > 12) {
@@ -73,16 +33,6 @@ export async function POST(request: NextRequest) {
         // 이메일 검증
         if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
           return NextResponse.json({ error: "올바른 이메일을 입력해주세요" }, { status: 400 })
-        }
-
-        // 이메일 인증 코드 검증 (MongoDB 조회)
-        const stored = await EmailVerification.findOne({ email }).lean() as Record<string, unknown> | null
-        if (!stored || stored.code !== verifyCode) {
-          return NextResponse.json({ error: "인증 코드가 올바르지 않습니다" }, { status: 400 })
-        }
-        if (new Date(stored.expiresAt as string).getTime() < Date.now()) {
-          await EmailVerification.deleteOne({ email })
-          return NextResponse.json({ error: "인증 코드가 만료되었습니다. 다시 발송해주세요" }, { status: 400 })
         }
 
         // 비밀번호 검증
@@ -103,6 +53,12 @@ export async function POST(request: NextRequest) {
           return NextResponse.json({ error: "이미 등록된 이메일입니다" }, { status: 400 })
         }
 
+        // 이메일 인증이 없으므로 IP 기준으로 대량 가입 방지
+        const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown"
+        if (!checkRateLimit(`register-${ip}`, 5, 60 * 60 * 1000)) {
+          return NextResponse.json({ error: "가입 요청이 너무 많습니다. 잠시 후 다시 시도해주세요" }, { status: 429 })
+        }
+
         // userId 생성
         const hash = crypto.createHash("sha256").update(nickname + ":" + password).digest("hex")
         const userId = "user_" + hash.substring(0, 16)
@@ -110,7 +66,6 @@ export async function POST(request: NextRequest) {
         const hashedPassword = await bcrypt.hash(password, 10)
 
         await User.create({ nickname, email, hashedPassword, userId })
-        await EmailVerification.deleteOne({ email }) // 사용된 코드 제거
 
         return NextResponse.json({ data: { userId, nickname } })
       }
@@ -149,7 +104,8 @@ export async function POST(request: NextRequest) {
           const { sendResetEmail } = await import("@/lib/mailer")
           await sendResetEmail(email, user.nickname, resetLink)
         } catch (emailErr) {
-          console.error("Email send error:", emailErr)
+          const e = emailErr as { code?: string; responseCode?: number }
+          console.error("[mail] 비밀번호 재설정 메일 발송 실패:", e.code ?? "Unknown", e.responseCode ?? "")
           return NextResponse.json({ error: "이메일 발송에 실패했습니다. 잠시 후 다시 시도해주세요." }, { status: 500 })
         }
 
@@ -261,6 +217,8 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: "Unknown action" }, { status: 400 })
     }
   } catch (error) {
+    const dbFailure = dbFailureResponse(error)
+    if (dbFailure) return dbFailure
     const msg = error instanceof Error ? error.message : "서버 오류"
     if (msg.includes("duplicate key")) {
       return NextResponse.json({ error: "이미 사용 중인 닉네임 또는 이메일입니다" }, { status: 400 })
